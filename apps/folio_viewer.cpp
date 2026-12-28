@@ -34,7 +34,7 @@ struct RenderedCache {
     int dpi = 0;
     int width = 0;
     int height = 0;
-    std::vector<uint8_t> pal8;
+    std::vector<uint8_t> rgb24;
 };
 
 struct ReaderLine {
@@ -146,7 +146,7 @@ int compute_render_dpi(const ViewerState& st) {
 void ensure_page_rendered(ViewerState& st) {
     if (!st.has_doc || st.cur_page < 0 || st.cur_page >= int(st.doc.pages.size())) return;
     int dpi = compute_render_dpi(st);
-    if (st.cache.page_idx == st.cur_page && st.cache.dpi == dpi && !st.cache.pal8.empty()) return;
+    if (st.cache.page_idx == st.cur_page && st.cache.dpi == dpi && !st.cache.rgb24.empty()) return;
 
     sys1_set_cursor(&st.app, SYS1_CURSOR_WATCH);
     auto img_res = folio::render_page(st.doc, size_t(st.cur_page), double(dpi));
@@ -154,19 +154,16 @@ void ensure_page_rendered(ViewerState& st) {
     if (!img_res) return;
 
     const auto& img = img_res.value();
-    std::vector<uint8_t> rgb(size_t(img.width) * size_t(img.height) * 3);
-    for (size_t i = 0, j = 0; i < img.rgba.size(); i += 4, j += 3) {
-        rgb[j + 0] = img.rgba[i + 0];
-        rgb[j + 1] = img.rgba[i + 1];
-        rgb[j + 2] = img.rgba[i + 2];
-    }
-
     st.cache.page_idx = st.cur_page;
     st.cache.dpi = dpi;
     st.cache.width = img.width;
     st.cache.height = img.height;
-    st.cache.pal8.assign(size_t(img.width) * size_t(img.height), SYS1_COL_WHITE);
-    sys1_dither_rgb_to_pal8(rgb.data(), img.width * 3, img.width, img.height, st.cache.pal8.data());
+    st.cache.rgb24.resize(size_t(img.width) * size_t(img.height) * 3);
+    for (size_t i = 0, j = 0; i < img.rgba.size(); i += 4, j += 3) {
+        st.cache.rgb24[j + 0] = img.rgba[i + 0];
+        st.cache.rgb24[j + 1] = img.rgba[i + 1];
+        st.cache.rgb24[j + 2] = img.rgba[i + 2];
+    }
 }
 
 void wrap_push(std::vector<ReaderLine>& out,
@@ -419,9 +416,9 @@ void draw_frame(ViewerState& st) {
         // Classic paper drop shadow + border
         sys1_fill_rect_c(&st.app, px + 3, py + 3, st.cache.width, st.cache.height, SYS1_COL_DARK_GRAY);
         sys1_fill_rect_c(&st.app, px, py, st.cache.width, st.cache.height, SYS1_COL_WHITE);
-        if (!st.cache.pal8.empty()) {
-            sys1_blit_indexed(&st.app, px, py, st.cache.width, st.cache.height,
-                              st.cache.pal8.data(), st.cache.width);
+        if (!st.cache.rgb24.empty()) {
+            sys1_blit_rgb24(&st.app, px, py, st.cache.width, st.cache.height,
+                            st.cache.rgb24.data(), st.cache.width * 3);
         }
         sys1_frame_rect_c(&st.app, px - 1, py - 1, st.cache.width + 2, st.cache.height + 2, SYS1_COL_BLACK, 1);
 

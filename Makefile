@@ -14,7 +14,7 @@ LIB       := $(BUILD_DIR)/libfolio.a
 CLI       := $(BUILD_DIR)/folio
 TEST_BIN  := $(BUILD_DIR)/test_folio
 VIEWER    := FolioViewer.app/app
-SYS1_SDK  := ../../SDK/sdk
+SYS1_SDK  := ../sys1-dev/sdk
 
 .PHONY: all test viewer clean
 
