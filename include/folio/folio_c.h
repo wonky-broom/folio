@@ -6,8 +6,9 @@
 extern "C" {
 #endif
 
-// Compile UTF-8 Markdown into a valid, self-contained Folio v1.0 archive (.folio).
-// Returns 1 on success, 0 on error (writing a NUL-terminated error message to err_buf if provided).
+typedef struct FolioBuilder FolioBuilder;
+
+// High-level Markdown -> .folio helper
 int folio_export_markdown_file(const char* markdown_utf8,
                                const char* title,
                                const char* author,
@@ -15,9 +16,74 @@ int folio_export_markdown_file(const char* markdown_utf8,
                                char* err_buf,
                                size_t err_cap);
 
-// Validate an existing .folio file against Folio v1.0 rules.
-// Returns 1 if valid, 0 if invalid.
+// Validate an existing .folio file against Folio v1.0 rules (returns 1 if valid, 0 if invalid)
 int folio_validate_file_c(const char* path, char* err_buf, size_t err_cap);
+
+// Low-level Document Builder C API (for apps with their own layout engines like TextEdit/Sheet/Canvas)
+FolioBuilder* folio_builder_new(const char* title,
+                                const char* author,
+                                const char* lang,
+                                const char* generator);
+void folio_builder_free(FolioBuilder* b);
+
+void folio_builder_add_font_bytes(FolioBuilder* b,
+                                  const char* font_id,
+                                  const char* family,
+                                  const char* style,
+                                  int weight,
+                                  const void* ttf_bytes,
+                                  size_t ttf_len);
+
+// Embed a PNG or JPEG file from disk into assets/sha256/<hex>.<ext>; returns 1 on success
+int folio_builder_add_image_file(FolioBuilder* b,
+                                 const char* file_path,
+                                 char* out_asset_path,
+                                 size_t out_cap);
+
+void folio_builder_add_data(FolioBuilder* b,
+                            const char* data_path,
+                            const void* bytes,
+                            size_t len);
+
+// Returns 0-indexed page index
+int folio_builder_add_page(FolioBuilder* b, double width_mm, double height_mm);
+
+void folio_builder_add_node(FolioBuilder* b,
+                            const char* id,
+                            const char* type,
+                            const char* text,
+                            const char* alt);
+
+void folio_builder_add_index(FolioBuilder* b,
+                             const char* node_id,
+                             int page_1idx,
+                             double x_mm, double y_mm, double w_mm, double h_mm);
+
+void folio_page_artifact(FolioBuilder* b, int page_idx, const char* role);
+void folio_page_node(FolioBuilder* b, int page_idx, const char* node_id);
+void folio_page_fill_rect(FolioBuilder* b, int page_idx,
+                          double x, double y, double w, double h,
+                          double r, double g, double bl, double a);
+void folio_page_stroke_rect(FolioBuilder* b, int page_idx,
+                            double x, double y, double w, double h,
+                            double lw, double r, double g, double bl, double a);
+void folio_page_line(FolioBuilder* b, int page_idx,
+                     double x1, double y1, double x2, double y2,
+                     double lw, double r, double g, double bl, double a);
+void folio_page_circle(FolioBuilder* b, int page_idx,
+                       double cx, double cy, double radius,
+                       int filled, double lw,
+                       double r, double g, double bl, double a);
+void folio_page_text(FolioBuilder* b, int page_idx,
+                     const char* font_id, double size_mm,
+                     double x, double y,
+                     double r, double g, double bl, double a,
+                     const char* utf8_text);
+void folio_page_image(FolioBuilder* b, int page_idx,
+                      const char* asset_path,
+                      double x, double y, double w, double h);
+
+int folio_builder_save(FolioBuilder* b, const char* out_path, char* err_buf, size_t err_cap);
 
 #ifdef __cplusplus
 }

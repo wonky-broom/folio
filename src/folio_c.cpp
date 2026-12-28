@@ -3,8 +3,15 @@
 #include "folio/markdown.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <ctime>
+#include <fstream>
 #include <string>
+#include <vector>
+
+struct FolioBuilder {
+    folio::Document doc;
+};
 
 namespace {
 
@@ -18,9 +25,11 @@ std::string now_utc_iso() {
 }
 
 void set_err(char* buf, size_t cap, const std::string& msg) {
-    if (buf && cap > 0) {
-        std::snprintf(buf, cap, "%s", msg.c_str());
-    }
+    if (buf && cap > 0) std::snprintf(buf, cap, "%s", msg.c_str());
+}
+
+bool valid_page(FolioBuilder* b, int page_idx) {
+    return b && page_idx >= 0 && size_t(page_idx) < b->doc.pages.size();
 }
 
 }  // namespace
@@ -64,6 +73,222 @@ int folio_validate_file_c(const char* path, char* err_buf, size_t err_cap) {
         set_err(err_buf, err_cap, "Validation failed");
     }
     return 0;
+}
+
+FolioBuilder* folio_builder_new(const char* title,
+                                const char* author,
+                                const char* lang,
+                                const char* generator) {
+    auto* b = new FolioBuilder();
+    std::string t = (title && title[0]) ? title : "Untitled Document";
+    b->doc.manifest.id = "urn:folio:sha256:" + folio::Sha256::hex(t + now_utc_iso()).substr(0, 16);
+    b->doc.manifest.title = t;
+    b->doc.manifest.authors = {(author && author[0]) ? author : "System 1"};
+    b->doc.manifest.lang = (lang && lang[0]) ? lang : "en";
+    b->doc.manifest.created = now_utc_iso();
+    b->doc.manifest.origin = "native";
+    b->doc.manifest.generator = (generator && generator[0]) ? generator : "libfolio 1.0";
+    b->doc.manifest.color_space = "srgb";
+    b->doc.semantic.id = "root";
+    b->doc.semantic.type = "doc";
+    return b;
+}
+
+void folio_builder_free(FolioBuilder* b) {
+    delete b;
+}
+
+void folio_builder_add_font_bytes(FolioBuilder* b,
+                                  const char* font_id,
+                                  const char* family,
+                                  const char* style,
+                                  int weight,
+                                  const void* ttf_bytes,
+                                  size_t ttf_len) {
+    if (!b || !font_id || !ttf_bytes || ttf_len == 0) return;
+    const auto* ptr = static_cast<const uint8_t*>(ttf_bytes);
+    std::vector<uint8_t> bytes(ptr, ptr + ttf_len);
+    std::string ext = (ttf_len >= 4 && std::memcmp(ptr, "OTTO", 4) == 0) ? "otf" : "ttf";
+    std::string asset = b->doc.add_asset(ext, std::move(bytes));
+    b->doc.manifest.fonts[font_id] = folio::FontDescriptor{
+        asset,
+        (family && family[0]) ? family : "Sans",
+        (style && style[0]) ? style : "normal",
+        weight > 0 ? weight : 400
+    };
+}
+
+int folio_builder_add_image_file(FolioBuilder* b,
+                                 const char* file_path,
+                                 char* out_asset_path,
+                                 size_t out_cap) {
+    if (!b || !file_path || !file_path[0]) return 0;
+    std::ifstream ifs(file_path, std::ios::binary | std::ios::ate);
+    if (!ifs) return 0;
+    auto sz = ifs.tellg();
+    if (sz < 8) return 0;
+    std::vector<uint8_t> bytes(static_cast<size_t>(sz));
+    ifs.seekg(0);
+    if (!ifs.read(reinterpret_cast<char*>(bytes.data()), sz)) return 0;
+
+    std::string ext;
+    static constexpr uint8_t kPng[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    if (std::memcmp(bytes.data(), kPng, 8) == 0) {
+        ext = "png";
+    } else if (bytes[0] == 0xFF && bytes[1] == 0xD8) {
+        ext = "jpg";
+    } else {
+        return 0;
+    }
+    std::string asset = b->doc.add_asset(ext, std::move(bytes));
+    if (out_asset_path && out_cap > 0) {
+        std::snprintf(out_asset_path, out_cap, "%s", asset.c_str());
+    }
+    return 1;
+}
+
+void folio_builder_add_data(FolioBuilder* b,
+                            const char* data_path,
+                            const void* bytes,
+                            size_t len) {
+    if (!b || !data_path || !bytes || len == 0) return;
+    const auto* ptr = static_cast<const uint8_t*>(bytes);
+    b->doc.data_files[data_path] = std::vector<uint8_t>(ptr, ptr + len);
+}
+
+int folio_builder_add_page(FolioBuilder* b, double width_mm, double height_mm) {
+    if (!b) return -1;
+    int idx = static_cast<int>(b->doc.pages.size());
+    char pbuf[32];
+    std::snprintf(pbuf, sizeof(pbuf), "pages/%04d.fpg", idx + 1);
+    b->doc.manifest.pages.push_back(folio::PageDescriptor{pbuf, width_mm, height_mm, 0.0});
+    b->doc.pages.emplace_back();
+    return idx;
+}
+
+void folio_builder_add_node(FolioBuilder* b,
+                            const char* id,
+                            const char* type,
+                            const char* text,
+                            const char* alt) {
+    if (!b || !id || !type) return;
+    folio::SemanticNode n;
+    n.id = id;
+    n.type = type;
+    if (text && text[0]) n.text = text;
+    if (alt && alt[0]) n.alt = alt;
+    b->doc.semantic.children.push_back(std::move(n));
+}
+
+void folio_builder_add_index(FolioBuilder* b,
+                             const char* node_id,
+                             int page_1idx,
+                             double x_mm, double y_mm, double w_mm, double h_mm) {
+    if (!b || !node_id) return;
+    b->doc.index.nodes[node_id].push_back(folio::NodeSpan{page_1idx, x_mm, y_mm, w_mm, h_mm});
+}
+
+void folio_page_artifact(FolioBuilder* b, int page_idx, const char* role) {
+    if (!valid_page(b, page_idx) || !role) return;
+    b->doc.pages[size_t(page_idx)].ops.push_back(folio::FpgOp{folio::FpgOpKind::Artifact, 0, role, "", {}, {}});
+}
+
+void folio_page_node(FolioBuilder* b, int page_idx, const char* node_id) {
+    if (!valid_page(b, page_idx) || !node_id) return;
+    b->doc.pages[size_t(page_idx)].ops.push_back(folio::FpgOp{folio::FpgOpKind::Node, 0, node_id, "", {}, {}});
+}
+
+void folio_page_fill_rect(FolioBuilder* b, int page_idx,
+                          double x, double y, double w, double h,
+                          double r, double g, double bl, double a) {
+    if (!valid_page(b, page_idx)) return;
+    auto& ops = b->doc.pages[size_t(page_idx)].ops;
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::Fill, 0, "", "", {r, g, bl, a}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::BeginPath, 0, "", "", {}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::Rect, 0, "", "", {x, y, w, h}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::DoFill, 0, "", "", {}, {}});
+}
+
+void folio_page_stroke_rect(FolioBuilder* b, int page_idx,
+                            double x, double y, double w, double h,
+                            double lw, double r, double g, double bl, double a) {
+    if (!valid_page(b, page_idx)) return;
+    auto& ops = b->doc.pages[size_t(page_idx)].ops;
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::Stroke, 0, "", "", {r, g, bl, a}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::LineWidth, 0, "", "", {lw}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::BeginPath, 0, "", "", {}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::Rect, 0, "", "", {x, y, w, h}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::DoStroke, 0, "", "", {}, {}});
+}
+
+void folio_page_line(FolioBuilder* b, int page_idx,
+                     double x1, double y1, double x2, double y2,
+                     double lw, double r, double g, double bl, double a) {
+    if (!valid_page(b, page_idx)) return;
+    auto& ops = b->doc.pages[size_t(page_idx)].ops;
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::Stroke, 0, "", "", {r, g, bl, a}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::LineWidth, 0, "", "", {lw}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::BeginPath, 0, "", "", {}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::MoveTo, 0, "", "", {x1, y1}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::LineTo, 0, "", "", {x2, y2}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::DoStroke, 0, "", "", {}, {}});
+}
+
+void folio_page_circle(FolioBuilder* b, int page_idx,
+                       double cx, double cy, double radius,
+                       int filled, double lw,
+                       double r, double g, double bl, double a) {
+    if (!valid_page(b, page_idx) || radius <= 0.0) return;
+    auto& ops = b->doc.pages[size_t(page_idx)].ops;
+    constexpr double k = 0.5522847498;
+    double kr = k * radius;
+    if (filled) {
+        ops.push_back(folio::FpgOp{folio::FpgOpKind::Fill, 0, "", "", {r, g, bl, a}, {}});
+    } else {
+        ops.push_back(folio::FpgOp{folio::FpgOpKind::Stroke, 0, "", "", {r, g, bl, a}, {}});
+        ops.push_back(folio::FpgOp{folio::FpgOpKind::LineWidth, 0, "", "", {lw}, {}});
+    }
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::BeginPath, 0, "", "", {}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::MoveTo, 0, "", "", {cx + radius, cy}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::CurveTo, 0, "", "", {cx + radius, cy + kr, cx + kr, cy + radius, cx, cy + radius}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::CurveTo, 0, "", "", {cx - kr, cy + radius, cx - radius, cy + kr, cx - radius, cy}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::CurveTo, 0, "", "", {cx - radius, cy - kr, cx - kr, cy - radius, cx, cy - radius}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::CurveTo, 0, "", "", {cx + kr, cy - radius, cx + radius, cy - kr, cx + radius, cy}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::ClosePath, 0, "", "", {}, {}});
+    ops.push_back(folio::FpgOp{filled ? folio::FpgOpKind::DoFill : folio::FpgOpKind::DoStroke, 0, "", "", {}, {}});
+}
+
+void folio_page_text(FolioBuilder* b, int page_idx,
+                     const char* font_id, double size_mm,
+                     double x, double y,
+                     double r, double g, double bl, double a,
+                     const char* utf8_text) {
+    if (!valid_page(b, page_idx) || !font_id || !utf8_text || !utf8_text[0]) return;
+    auto& ops = b->doc.pages[size_t(page_idx)].ops;
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::Font, 0, font_id, "", {size_mm}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::Fill, 0, "", "", {r, g, bl, a}, {}});
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::Text, 0, "", utf8_text, {x, y}, {}});
+}
+
+void folio_page_image(FolioBuilder* b, int page_idx,
+                      const char* asset_path,
+                      double x, double y, double w, double h) {
+    if (!valid_page(b, page_idx) || !asset_path || !asset_path[0]) return;
+    auto& ops = b->doc.pages[size_t(page_idx)].ops;
+    ops.push_back(folio::FpgOp{folio::FpgOpKind::Image, 0, asset_path, "", {x, y, w, h}, {}});
+}
+
+int folio_builder_save(FolioBuilder* b, const char* out_path, char* err_buf, size_t err_cap) {
+    if (!b || !out_path || !out_path[0]) {
+        set_err(err_buf, err_cap, "Invalid builder or output path");
+        return 0;
+    }
+    auto st = b->doc.save_file(out_path);
+    if (!st) {
+        set_err(err_buf, err_cap, st.error().code + ": " + st.error().message);
+        return 0;
+    }
+    return 1;
 }
 
 }  // extern "C"
