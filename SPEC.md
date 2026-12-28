@@ -3,6 +3,8 @@
 **Status:** Draft 1.0  
 **Media Type:** `application/vnd.folio+zip`  
 **File Extension:** `.folio`  
+**Conformance Keywords:** `MUST`, `MUST NOT`, `SHOULD`, `SHOULD NOT`, `MAY`, and `FORBIDDEN` are interpreted as in RFC 2119.  
+**Normative Dependencies:** ISO/IEC 21320-1 (DCF), RFC 1951 (DEFLATE), ISO/IEC 21778 / RFC 8259 (JSON), RFC 8785 (JCS), ISO/IEC 10646 (UTF-8), ISO/IEC 14496-22 (OpenType), ISO/IEC 15948 (PNG), ISO/IEC 10918-1 (JPEG), IEC 61966-2-1 (sRGB), ISO 15076-1 (ICC), ISO 15836 (Dublin Core), ISO/IEC 10118-3 (SHA-256), RFC 8032 (Ed25519).
 
 ---
 
@@ -16,9 +18,9 @@
 
 ---
 
-## 2. Container: Strict Archival ZIP Profile
+## 2. Container: Strict Archival ZIP Profile (ISO/IEC 21320-1)
 
-A `.folio` file MUST be a valid ZIP archive conforming to the following strict profile:
+A `.folio` file MUST be a valid ZIP archive conforming to **ISO/IEC 21320-1 (Document Container File — DCF)** with the following strict archival rules:
 
 - **Entry #1 (`mimetype`):**
   - MUST be the first entry in the archive.
@@ -122,6 +124,13 @@ MUST be UTF-8 JSON serialized according to RFC 8785 (JSON Canonicalization Schem
   - `"cmyk"` MUST include `"icc_profile"` pointing to an embedded `.icc` asset in `assets/sha256/`.
 - `fonts`: Map of short font IDs (`[a-zA-Z0-9_-]+`) to embedded asset descriptors.
 - `pages`: Non-empty ordered array of explicit page descriptors (`path`, `width`, `height` in `mm`; optional `bleed`, `trim` in `mm`). Named paper sizes (e.g. `"A4"`) are FORBIDDEN.
+
+### Optional Metadata (ISO 15836 / Dublin Core Alignment)
+`manifest.json` aligns directly with Dublin Core (`id` → `identifier`, `title` → `title`, `authors` → `creator`, `lang` → `language`, `created` → `date`) and MAY also include:
+- `description`: UTF-8 summary string.
+- `subject`: Array of UTF-8 topic/keyword strings.
+- `rights`: UTF-8 copyright or license statement (e.g., `"CC-BY-4.0"`).
+- `supersedes`: Optional SHA-256 hex digest of a prior version's `integrity.json` to form a verifiable revision chain.
 
 ---
 
