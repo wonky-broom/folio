@@ -1,7 +1,10 @@
 # Build artifacts
 build/
 out/
+FolioViewer.app/app
+FolioViewer.app/app.new
 *.o
+*.d
 *.a
 *.so
 *.dylib

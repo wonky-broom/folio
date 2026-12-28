@@ -13,8 +13,10 @@ MONO_OBJS := $(BUILD_DIR)/monocypher.o $(BUILD_DIR)/monocypher-ed25519.o
 LIB       := $(BUILD_DIR)/libfolio.a
 CLI       := $(BUILD_DIR)/folio
 TEST_BIN  := $(BUILD_DIR)/test_folio
+VIEWER    := FolioViewer.app/app
+SYS1_SDK  := ../../SDK/sdk
 
-.PHONY: all test clean
+.PHONY: all test viewer clean
 
 all: $(LIB) $(CLI)
 
@@ -38,6 +40,13 @@ $(CLI): src/cli.cpp $(LIB) | $(BUILD_DIR)
 
 $(TEST_BIN): tests/test_folio.cpp $(LIB) | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) tests/test_folio.cpp $(LIB) -o $@
+
+viewer: $(VIEWER)
+
+$(VIEWER): apps/folio_viewer.cpp $(LIB)
+	mkdir -p FolioViewer.app
+	$(CXX) $(CXXFLAGS) -I$(SYS1_SDK) apps/folio_viewer.cpp $(LIB) $(SYS1_SDK)/libsys1.a -lm -o $@.new
+	mv -f $@.new $@
 
 test: $(TEST_BIN)
 	./$(TEST_BIN)

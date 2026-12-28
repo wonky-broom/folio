@@ -1,0 +1,10 @@
+name=Folio Viewer
+version=1.0.0
+exec=app
+icon_name=document
+width=820
+height=760
+resizable=1
+readonly=1
+extensions=.folio
+accept_drops=1
