@@ -95,6 +95,7 @@ void test_folio_roundtrip_and_tamper() {
     auto doc = Document::create_demo();
     auto bytes = doc.save_bytes();
     check(bytes.ok(), "demo save_bytes");
+    check(bytes.value().size() < 65536, "font subsetting keeps demo .folio under 64 KB");
 
     auto rep = Document::validate_bytes(bytes.value().data(), bytes.value().size());
     check(rep.valid(), "demo passes full Folio v1.0 validation");

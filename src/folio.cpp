@@ -1,4 +1,5 @@
 #include "folio/folio.hpp"
+#include "folio/ttf_subset.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -370,6 +371,94 @@ bool is_excluded_from_integrity(std::string_view name) {
            name.starts_with("overlays/");
 }
 
+void collect_utf8_codepoints(std::string_view s, std::set<uint32_t>& out) {
+    size_t pos = 0;
+    while (pos < s.size()) {
+        unsigned char c = static_cast<unsigned char>(s[pos++]);
+        uint32_t cp = 0;
+        if (c < 0x80) cp = c;
+        else if ((c & 0xE0) == 0xC0 && pos < s.size())
+            cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(s[pos++]) & 0x3F);
+        else if ((c & 0xF0) == 0xE0 && pos + 1 < s.size()) {
+            cp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(s[pos]) & 0x3F) << 6) |
+                 (static_cast<unsigned char>(s[pos + 1]) & 0x3F);
+            pos += 2;
+        } else if ((c & 0xF8) == 0xF0 && pos + 2 < s.size()) {
+            cp = ((c & 0x07) << 18) | ((static_cast<unsigned char>(s[pos]) & 0x3F) << 12) |
+                 ((static_cast<unsigned char>(s[pos + 1]) & 0x3F) << 6) |
+                 (static_cast<unsigned char>(s[pos + 2]) & 0x3F);
+            pos += 3;
+        } else continue;
+        out.insert(cp);
+    }
+}
+
+void subset_embedded_fonts(Document& doc) {
+    if (!doc.signatures.empty()) return;  // Never mutate assets on already-signed documents
+
+    // Map each font asset path -> union of codepoints used by all font_ids sharing that asset
+    std::map<std::string, std::set<uint32_t>> asset_cps;
+    std::set<std::string> asset_uses_raw_gids;
+    std::set<std::string> used_font_ids;
+
+    for (const auto& pg : doc.pages) {
+        std::string cur_font;
+        for (const auto& op : pg.ops) {
+            if (op.kind == FpgOpKind::Font) {
+                cur_font = op.str_arg;
+                used_font_ids.insert(cur_font);
+            } else if (op.kind == FpgOpKind::Text && !cur_font.empty()) {
+                auto fit = doc.manifest.fonts.find(cur_font);
+                if (fit != doc.manifest.fonts.end()) {
+                    collect_utf8_codepoints(op.text_arg, asset_cps[fit->second.asset]);
+                }
+            } else if (op.kind == FpgOpKind::Glyphs && !cur_font.empty()) {
+                auto fit = doc.manifest.fonts.find(cur_font);
+                if (fit != doc.manifest.fonts.end()) {
+                    asset_uses_raw_gids.insert(fit->second.asset);
+                }
+            }
+        }
+    }
+
+    // Track old font assets so we can prune unused ones cleanly
+    std::set<std::string> old_font_assets;
+    for (const auto& [fid, fd] : doc.manifest.fonts) {
+        old_font_assets.insert(fd.asset);
+    }
+
+    // Subset each used TrueType font asset
+    std::map<std::string, std::string> old_to_new_asset;
+    for (const auto& [old_path, cps] : asset_cps) {
+        if (asset_uses_raw_gids.count(old_path) > 0) continue;
+        auto ait = doc.assets.find(old_path);
+        if (ait == doc.assets.end() || ait->second.size() < 4096) continue;
+        auto sub = subset_truetype_font(ait->second, cps);
+        if (!sub.empty() && sub.size() < ait->second.size()) {
+            std::string new_path = doc.add_asset("ttf", std::move(sub));
+            old_to_new_asset[old_path] = new_path;
+        }
+    }
+
+    // Remap manifest.fonts to subsetted assets and drop unused font entries
+    for (auto it = doc.manifest.fonts.begin(); it != doc.manifest.fonts.end();) {
+        if (used_font_ids.count(it->first) == 0) {
+            it = doc.manifest.fonts.erase(it);
+        } else {
+            auto rep = old_to_new_asset.find(it->second.asset);
+            if (rep != old_to_new_asset.end()) it->second.asset = rep->second;
+            ++it;
+        }
+    }
+
+    // Remove replaced or unused font assets from doc.assets
+    std::set<std::string> active_font_assets;
+    for (const auto& [fid, fd] : doc.manifest.fonts) active_font_assets.insert(fd.asset);
+    for (const auto& old_p : old_font_assets) {
+        if (active_font_assets.count(old_p) == 0) doc.assets.erase(old_p);
+    }
+}
+
 }  // namespace
 
 std::string Document::add_asset(const std::string& ext, std::vector<uint8_t> bytes) {
@@ -488,6 +577,7 @@ Result<std::vector<uint8_t>> Document::save_bytes() {
         return Result<std::vector<uint8_t>>::failure(
             "FOLIO_SAVE", "pages.size() does not match manifest.pages.size()");
     }
+    subset_embedded_fonts(*this);
     ZipArchive zip;
     zip.set_entry("mimetype", std::string_view(kMimeType), false);
     zip.set_entry("manifest.json", manifest_to_json(manifest).dump_canonical(), true);
