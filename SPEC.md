@@ -68,10 +68,10 @@ document.folio
 ## 3. Coordinate System & Units
 
 - **Origin:** Top-left `(0, 0)` of the page media box. `+X` extends right; `+Y` extends downward.
-- **Units:** PostScript points (`pt`), where `1 pt = 1/72 inch` (`1 mm = 2.83464567 pt`).
-  - A4: `595.28 × 841.89 pt`
-  - US Letter: `612.0 × 792.0 pt`
-- **Numeric Precision:** Finite IEEE-754 decimal numbers (no `NaN`, `Infinity`, or hex floats). Writers SHOULD format coordinates to at most 4 decimal places (`0.0001 pt` ≈ 35 nanometers).
+- **Units:** Pure SI **millimeters (`mm`)** for all page dimensions, coordinates, line widths, and font sizes (`1 inch = 25.4 mm` exact; `1 pt = 25.4 / 72 mm ≈ 0.3528 mm`).
+  - A4: `210.0 × 297.0 mm`
+  - US Letter: `215.9 × 279.4 mm`
+- **Numeric Precision:** Finite IEEE-754 decimal numbers (no `NaN`, `Infinity`, or hex floats). Writers SHOULD format coordinates to at most 4 decimal places (`0.0001 mm` = 100 nanometers).
 
 ---
 
@@ -100,9 +100,9 @@ MUST be UTF-8 JSON serialized according to RFC 8785 (JSON Canonicalization Schem
   "pages": [
     {
       "bleed": 0,
-      "height": 841.89,
+      "height": 297.0,
       "path": "pages/0001.fpg",
-      "width": 595.28
+      "width": 210.0
     }
   ],
   "title": "Q4 Service Agreement"
@@ -117,9 +117,11 @@ MUST be UTF-8 JSON serialized according to RFC 8785 (JSON Canonicalization Schem
 - `created`: ISO 8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
 - `origin`: Mandatory provenance classification — one of `"native"` (born-digital), `"scanned-ocr"` (digitized paper with OCR text), or `"generated"` (machine/AI-synthesized).
 - `generator`: Mandatory string identifying the producing tool and version (e.g., `"folio-cli 1.0"`).
-- `color_space`: One of `"srgb"`, `"display-p3"`, or `"cmyk"`. If `"display-p3"` or `"cmyk"`, an optional `icc_profile` asset path MAY be provided.
+- `color_space`: One of `"srgb"`, `"display-p3"`, or `"cmyk"`.
+  - `"srgb"` (IEC 61966-2-1, D65) and `"display-p3"` (D65) are defined mathematically by the interpreter—no ICC file is required.
+  - `"cmyk"` MUST include `"icc_profile"` pointing to an embedded `.icc` asset in `assets/sha256/`.
 - `fonts`: Map of short font IDs (`[a-zA-Z0-9_-]+`) to embedded asset descriptors.
-- `pages`: Non-empty ordered array of page descriptors (`path`, `width`, `height`, optional `bleed`, optional `trim`).
+- `pages`: Non-empty ordered array of explicit page descriptors (`path`, `width`, `height` in `mm`; optional `bleed`, `trim` in `mm`). Named paper sizes (e.g. `"A4"`) are FORBIDDEN.
 
 ---
 
@@ -150,16 +152,16 @@ A single root node (`"type": "doc"`) representing the complete logical structure
 
 ## 6. `index.json` (Mandatory Spatial Node Index)
 
-Every `.folio` archive MUST include `index.json` (canonical JSON, RFC 8785) mapping each rendered semantic `node_id` to its exact 1-indexed page number(s) and axis-aligned bounding box `[x, y, width, height]` in page points.
+Every `.folio` archive MUST include `index.json` (canonical JSON, RFC 8785) mapping each rendered semantic `node_id` to its exact 1-indexed page number(s) and axis-aligned bounding box `[x, y, width, height]` in millimeters (`mm`).
 
 ```json
 {
   "folio": "1.0",
   "nodes": {
-    "n1": [{ "bbox": [72.0, 74.0, 210.4, 24.0], "page": 1 }],
+    "n1": [{ "bbox": [25.0, 26.0, 74.2, 8.5], "page": 1 }],
     "n2": [
-      { "bbox": [72.0, 780.0, 451.28, 36.0], "page": 1 },
-      { "bbox": [72.0, 72.0, 451.28, 28.0], "page": 2 }
+      { "bbox": [25.0, 265.0, 160.0, 12.0], "page": 1 },
+      { "bbox": [25.0, 25.0, 160.0, 10.0], "page": 2 }
     ]
   }
 }
@@ -190,15 +192,16 @@ Every drawing operation (`do_fill`, `do_stroke`, `text`, `glyphs`, `img`) MUST o
 - `mtx <a> <b> <c> <d> <e> <f>` — Post-multiply current 2D affine transform matrix.
 - `alpha <a:0..1>` — Set global opacity multiplier.
 
-### 7.3 Color & Stroke Style
+### 7.3 Color, Compositing & Stroke Style
+- **Compositing Model:** All overlapping fills, strokes, glyphs, and images MUST be composited using **premultiplied sRGB Porter-Duff `source-over`** blending so renderers match pixel-for-pixel.
 - `fill <r> <g> <b> <a>` — Set sRGB fill color (`0.0` to `1.0`).
 - `stroke <r> <g> <b> <a>` — Set sRGB stroke color (`0.0` to `1.0`).
-- `cmyk_fill <c> <m> <y> <k> <a>` — Set device/ICC CMYK fill color (`0.0` to `1.0`).
-- `cmyk_stroke <c> <m> <y> <k> <a>` — Set device/ICC CMYK stroke color (`0.0` to `1.0`).
-- `lw <width>` — Set stroke line width in points (default `1.0`).
+- `cmyk_fill <c> <m> <y> <k> <a>` — Set ICC-managed CMYK fill color (`0.0` to `1.0`).
+- `cmyk_stroke <c> <m> <y> <k> <a>` — Set ICC-managed CMYK stroke color (`0.0` to `1.0`).
+- `lw <width>` — Set stroke line width in `mm` (default `0.35`).
 - `cap <butt|round|square>` — Set line cap (default `butt`).
 - `join <miter|round|bevel>` — Set line join (default `miter`).
-- `dash <on> <off> ...` — Set dash pattern in points (`dash` with no args resets to solid).
+- `dash <on> <off> ...` — Set dash pattern in `mm` (`dash` with no args resets to solid).
 
 ### 7.4 Paths & Shapes
 - `begin` — Start a new empty path.
@@ -213,9 +216,9 @@ Every drawing operation (`do_fill`, `do_stroke`, `text`, `glyphs`, `img`) MUST o
 - `clip` — Intersect current clip region with current path and clear path.
 
 ### 7.5 Typography
-- `font <font_id> <size_pt>` — Select font from `manifest.json` at `size_pt` points.
-- `text <x> <y> "<utf8>"` — Render UTF-8 text at baseline origin `(x, y)` using standard font horizontal advances.
-- `glyphs <x> <y> <gid:dx,...> "<utf8>"` — Render pre-shaped OpenType glyph IDs with explicit horizontal advance deltas (`dx` in points) starting at `(x, y)`. The trailing `"<utf8>"` string MUST be the exact Unicode text represented by those glyphs.
+- `font <font_id> <size_mm>` — Select font from `manifest.json` at `size_mm` millimeters (em-height).
+- `text <x> <y> "<utf8>"` — Render left-to-right horizontal UTF-8 text at baseline origin `(x, y)` using standard font horizontal advances.
+- `glyphs <x> <y> <gid:dx[,dy],...> "<utf8>"` — Render pre-shaped OpenType glyph IDs with explicit advance deltas (`dx`, optional `dy` in `mm` for vertical scripts) starting at `(x, y)`. Required for complex shaping (Arabic, Devanagari, vertical CJK, ligatures). The trailing `"<utf8>"` string MUST be the exact Unicode text represented by those glyphs.
 
 ### 7.6 Raster Images
 - `img <asset_path> <x> <y> <w> <h>` — Draw embedded PNG or JPEG asset into rectangle `(x, y, w, h)`.
@@ -231,7 +234,7 @@ To prevent attacks where a malicious document presents one value visually (to a 
 2. **Visibility & Legibility Rule (Mandatory):**
    - Every `text` or `glyphs` command bound to a `#node` MUST be visibly legible:
      - Effective opacity (`alpha * fill.a`) MUST be `>= 0.05`.
-     - Effective rendered font size (after transform scaling) MUST be `>= 2.0 pt`.
+     - Effective rendered font size (after transform scaling) MUST be `>= 0.7 mm` (~2 pt).
      - Its bounding box MUST intersect the page media box and active clip region.
    - Any `#node` text violating these rules triggers a mandatory **Hidden-Text Violation**; conformant validators MUST reject or flag the document, and AI/text extractors MUST quarantine violating nodes.
 3. **Scanned-OCR Documents (`origin: "scanned-ocr"`):**
@@ -246,9 +249,9 @@ To prevent attacks where a malicious document presents one value visually (to a 
 All binary assets live under `assets/sha256/<64-lowercase-hex-sha256>.<ext>`.
 - The filename hash MUST match the actual SHA-256 digest of the file bytes.
 - Only these formats are permitted:
-  - **Fonts:** OpenType (`.otf`), TrueType (`.ttf`). Fonts MUST contain a valid Unicode `cmap` table and SHOULD be subsetted to used glyphs.
-  - **Images:** PNG (`.png`), JPEG (`.jpg`).
-  - **Color:** ICC v2/v4 profiles (`.icc`).
+  - **Fonts:** Static OpenType (`.otf`) and TrueType (`.ttf`) outline fonts only. Fonts MUST contain a valid Unicode `cmap` table and SHOULD be subsetted to used glyphs. Embedded `SVG` font tables are FORBIDDEN.
+  - **Images:** PNG (`.png`, 8-bit/16-bit SDR) and JPEG (`.jpg`, 8-bit RGB or Grayscale baseline/progressive only; EXIF orientation MUST be pre-baked and ignored by readers; arithmetic-coded and CMYK JPEGs are FORBIDDEN).
+  - **Color:** ICC v2/v4 profiles (`.icc`), mandatory when `color_space` is `"cmyk"`.
 
 ---
 
