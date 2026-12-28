@@ -1,6 +1,7 @@
 #include "folio/crypto.hpp"
 #include "folio/folio.hpp"
 #include "folio/markdown.hpp"
+#include "folio/render.hpp"
 
 #include <cassert>
 #include <iostream>
@@ -230,6 +231,29 @@ void test_markdown_compiler() {
     check(extracted.find("| Audit | $1,200 |") != std::string::npos, "markdown table roundtrip");
 }
 
+void test_rasterizer_and_pwg() {
+    auto doc = Document::create_demo();
+    auto img = render_page(doc, 0, 96.0);
+    check(img.ok(), "render_page succeeds at 96 DPI");
+    check(img.value().width == 794 && img.value().height == 1123, "A4 at 96 DPI is 794x1123");
+
+    // Verify opaque white paper canvas at corner (0,0)
+    check(img.value().rgba[0] == 255 && img.value().rgba[1] == 255 &&
+              img.value().rgba[2] == 255 && img.value().rgba[3] == 255,
+          "page background is opaque white paper");
+
+    // Verify actual non-white ink pixels were rendered from embedded TTF font
+    size_t dark_pixels = 0;
+    for (size_t i = 0; i < img.value().rgba.size(); i += 4) {
+        if (img.value().rgba[i] < 200) ++dark_pixels;
+    }
+    check(dark_pixels > 500, "embedded TTF glyphs rendered real dark ink pixels");
+
+    auto pwg = export_pwg_raster(doc, "/tmp/folio_test.pwg", 72);
+    check(pwg.ok(), "export_pwg_raster succeeds");
+    std::remove("/tmp/folio_test.pwg");
+}
+
 }  // namespace
 
 int main() {
@@ -241,6 +265,7 @@ int main() {
     test_security_parity_and_hidden_text();
     test_ed25519_signing_and_multi_sign();
     test_markdown_compiler();
+    test_rasterizer_and_pwg();
 
     std::cout << "All " << g_passed << " Folio v1.0 conformance checks PASSED!\n";
     return 0;

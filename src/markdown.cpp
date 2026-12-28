@@ -190,10 +190,23 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
     doc.manifest.generator = "libfolio-markdown 1.0";
     doc.manifest.color_space = "srgb";
 
-    std::string font_asset = doc.add_asset("ttf", {'O', 'T', 'T', 'O', 0, 1, 0, 0});
-    doc.manifest.fonts["f_body"] = FontDescriptor{font_asset, "Inter", "normal", 400};
-    doc.manifest.fonts["f_bold"] = FontDescriptor{font_asset, "Inter", "normal", 700};
-    doc.manifest.fonts["f_mono"] = FontDescriptor{font_asset, "JetBrains Mono", "normal", 400};
+    auto load_font = [](const char* path) -> std::vector<uint8_t> {
+        FILE* f = std::fopen(path, "rb");
+        if (!f) return {'O', 'T', 'T', 'O', 0, 1, 0, 0};
+        std::fseek(f, 0, SEEK_END);
+        long sz = std::ftell(f);
+        std::fseek(f, 0, SEEK_SET);
+        std::vector<uint8_t> buf(sz > 0 ? size_t(sz) : 0);
+        if (!buf.empty() && std::fread(buf.data(), 1, buf.size(), f) != buf.size()) buf.clear();
+        std::fclose(f);
+        return buf.empty() ? std::vector<uint8_t>{'O', 'T', 'T', 'O', 0, 1, 0, 0} : buf;
+    };
+    std::string body_asset = doc.add_asset("ttf", load_font("/usr/share/fonts/truetype/lato/Lato-Regular.ttf"));
+    std::string bold_asset = doc.add_asset("ttf", load_font("/usr/share/fonts/truetype/lato/Lato-Bold.ttf"));
+    std::string mono_asset = doc.add_asset("ttf", load_font("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"));
+    doc.manifest.fonts["f_body"] = FontDescriptor{body_asset, "Lato", "normal", 400};
+    doc.manifest.fonts["f_bold"] = FontDescriptor{bold_asset, "Lato", "normal", 700};
+    doc.manifest.fonts["f_mono"] = FontDescriptor{mono_asset, "DejaVu Sans Mono", "normal", 400};
 
     doc.semantic.id = "root";
     doc.semantic.type = "doc";

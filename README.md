@@ -20,8 +20,8 @@ Read the full v1.0 draft specification in [SPEC.md](./SPEC.md).
 make all test
 ```
 This builds:
-- `build/libfolio.a` — Static C++20 library (SHA-256, RFC 8259/8785 JCS JSON, RFC 1951 DEFLATE/INFLATE, ISO/IEC 21320-1 strict ZIP, `.fpg` v1.0 parser/serializer/auditor, pluggable `Signer`/`Verifier` with vendored Cure53-audited **Monocypher 4.0.2** RFC 8032 Ed25519, Markdown → `.folio` compiler, and Folio v1.0 validator)
-- `build/folio` — Reference CLI (`demo`, `build`, `keygen`, `sign`, `validate`, `inspect`, `text`, `md`)
+- `build/libfolio.a` — Static C++20 library (SHA-256, RFC 8259/8785 JCS JSON, RFC 1951 DEFLATE/INFLATE, ISO/IEC 21320-1 strict ZIP, `.fpg` v1.0 parser/serializer/auditor, pluggable `Signer`/`Verifier` with vendored Cure53-audited **Monocypher 4.0.2** RFC 8032 Ed25519, Markdown → `.folio` compiler, 2D software rasterizer with real embedded TrueType/PNG/JPEG rendering + PWG 5102.4 print rasterizer, and Folio v1.0 validator)
+- `build/folio` — Reference CLI (`demo`, `build`, `keygen`, `sign`, `validate`, `inspect`, `text`, `md`, `render`, `raster`)
 - `build/test_folio` — Conformance & security test suite
 
 ### CLI Examples
@@ -30,8 +30,8 @@ This builds:
 ./build/folio keygen author.sk author.pk
 ./build/folio sign spec.folio author.sk "Jane Doe <jane@example.com>" spec-signed.folio
 ./build/folio validate spec-signed.folio
-./build/folio inspect spec-signed.folio
-./build/folio md spec-signed.folio
+./build/folio render spec-signed.folio out/page 150
+./build/folio raster spec-signed.folio out/print.pwg 300
 ```
 
 ## License

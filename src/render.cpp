@@ -1,0 +1,614 @@
+#include "folio/render.hpp"
+
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "stb_truetype.h"
+
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#include "stb_image.h"
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <map>
+
+namespace folio {
+
+namespace {
+
+struct Vec2 {
+    double x = 0.0;
+    double y = 0.0;
+};
+
+struct Mat2D {
+    double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
+
+    Vec2 apply(double x, double y) const {
+        return {a * x + c * y + e, b * x + d * y + f};
+    }
+
+    Mat2D mul(const Mat2D& o) const {
+        return {
+            a * o.a + c * o.b,
+            b * o.a + d * o.b,
+            a * o.c + c * o.d,
+            b * o.c + d * o.d,
+            a * o.e + c * o.f + e,
+            b * o.e + d * o.f + f
+        };
+    }
+
+    double scale_y() const { return std::hypot(c, d); }
+    double scale_avg() const { return 0.5 * (std::hypot(a, b) + std::hypot(c, d)); }
+};
+
+struct ColorRGBA {
+    double r = 0, g = 0, b = 0, a = 1;
+};
+
+struct ClipRect {
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+
+struct RenderState {
+    Mat2D mtx;
+    ColorRGBA fill{0, 0, 0, 1};
+    ColorRGBA stroke{0, 0, 0, 1};
+    double alpha = 1.0;
+    double lw_mm = 0.35;
+    std::string font_id;
+    double font_size_mm = 3.8;
+    ClipRect clip;
+};
+
+// Premultiplied sRGB Porter-Duff source-over compositing onto opaque white canvas
+inline void blend_pixel(ImageBuffer& img, int x, int y, const ClipRect& clip,
+                        double sr, double sg, double sb, double sa) {
+    if (x < clip.x0 || x >= clip.x1 || y < clip.y0 || y >= clip.y1) return;
+    if (sa <= 0.0) return;
+    sa = std::clamp(sa, 0.0, 1.0);
+    size_t idx = (size_t(y) * size_t(img.width) + size_t(x)) * 4;
+    double dr = img.rgba[idx + 0] / 255.0;
+    double dg = img.rgba[idx + 1] / 255.0;
+    double db = img.rgba[idx + 2] / 255.0;
+    double inv = 1.0 - sa;
+    double or_ = sr * sa + dr * inv;
+    double og_ = sg * sa + dg * inv;
+    double ob_ = sb * sa + db * inv;
+    img.rgba[idx + 0] = static_cast<uint8_t>(std::clamp(std::lround(or_ * 255.0), 0l, 255l));
+    img.rgba[idx + 1] = static_cast<uint8_t>(std::clamp(std::lround(og_ * 255.0), 0l, 255l));
+    img.rgba[idx + 2] = static_cast<uint8_t>(std::clamp(std::lround(ob_ * 255.0), 0l, 255l));
+    img.rgba[idx + 3] = 255;
+}
+
+struct Subpath {
+    std::vector<Vec2> pts;
+    bool closed = false;
+};
+
+// Decode next UTF-8 codepoint
+bool next_utf8(std::string_view s, size_t& pos, uint32_t& cp) {
+    if (pos >= s.size()) return false;
+    unsigned char c = static_cast<unsigned char>(s[pos++]);
+    if (c < 0x80) {
+        cp = c;
+    } else if ((c & 0xE0) == 0xC0 && pos < s.size()) {
+        cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(s[pos++]) & 0x3F);
+    } else if ((c & 0xF0) == 0xE0 && pos + 1 < s.size()) {
+        cp = ((c & 0x0F) << 12) |
+             ((static_cast<unsigned char>(s[pos]) & 0x3F) << 6) |
+             (static_cast<unsigned char>(s[pos + 1]) & 0x3F);
+        pos += 2;
+    } else if ((c & 0xF8) == 0xF0 && pos + 2 < s.size()) {
+        cp = ((c & 0x07) << 18) |
+             ((static_cast<unsigned char>(s[pos]) & 0x3F) << 12) |
+             ((static_cast<unsigned char>(s[pos + 1]) & 0x3F) << 6) |
+             (static_cast<unsigned char>(s[pos + 2]) & 0x3F);
+        pos += 3;
+    } else {
+        cp = 0xFFFD;
+    }
+    return true;
+}
+
+// 4x vertical supersampled scanline polygon filler (non-zero or even-odd)
+void fill_subpaths(ImageBuffer& img,
+                   const std::vector<Subpath>& subpaths,
+                   const ClipRect& clip,
+                   const ColorRGBA& col,
+                   double global_alpha,
+                   bool even_odd) {
+    double a = col.a * global_alpha;
+    if (a <= 0.0 || subpaths.empty()) return;
+
+    struct Edge {
+        double x0, y0, x1, y1;
+        int dir;
+    };
+    std::vector<Edge> edges;
+    double min_y = 1e9, max_y = -1e9;
+    for (const auto& sp : subpaths) {
+        if (sp.pts.size() < 2) continue;
+        size_t n = sp.pts.size();
+        for (size_t i = 0; i < n; ++i) {
+            const Vec2& p0 = sp.pts[i];
+            const Vec2& p1 = sp.pts[(i + 1) % n];
+            if (std::fabs(p0.y - p1.y) < 1e-6) continue;
+            if (p0.y < p1.y) {
+                edges.push_back({p0.x, p0.y, p1.x, p1.y, +1});
+                min_y = std::min(min_y, p0.y);
+                max_y = std::max(max_y, p1.y);
+            } else {
+                edges.push_back({p1.x, p1.y, p0.x, p0.y, -1});
+                min_y = std::min(min_y, p1.y);
+                max_y = std::max(max_y, p0.y);
+            }
+        }
+    }
+    if (edges.empty()) return;
+
+    int y_start = std::max(clip.y0, int(std::floor(min_y)));
+    int y_end = std::min(clip.y1 - 1, int(std::ceil(max_y)));
+    constexpr int kSub = 4;
+    std::vector<std::pair<double, int>> xs;
+
+    for (int y = y_start; y <= y_end; ++y) {
+        std::vector<float> cov(size_t(img.width), 0.0f);
+        int row_min_x = img.width, row_max_x = -1;
+        for (int s = 0; s < kSub; ++s) {
+            double sy = double(y) + (double(s) + 0.5) / double(kSub);
+            xs.clear();
+            for (const auto& e : edges) {
+                if (sy >= e.y0 && sy < e.y1) {
+                    double t = (sy - e.y0) / (e.y1 - e.y0);
+                    xs.push_back({e.x0 + t * (e.x1 - e.x0), e.dir});
+                }
+            }
+            if (xs.empty()) continue;
+            std::sort(xs.begin(), xs.end(), [](const auto& a1, const auto& a2) { return a1.first < a2.first; });
+
+            int winding = 0;
+            bool inside = false;
+            double span_start = 0.0;
+            for (const auto& [x, dir] : xs) {
+                bool was_inside = inside;
+                winding += dir;
+                inside = even_odd ? ((winding & 1) != 0) : (winding != 0);
+                if (!was_inside && inside) {
+                    span_start = x;
+                } else if (was_inside && !inside) {
+                    int ix0 = std::max(clip.x0, int(std::floor(span_start)));
+                    int ix1 = std::min(clip.x1 - 1, int(std::floor(x)));
+                    if (ix0 <= ix1) {
+                        row_min_x = std::min(row_min_x, ix0);
+                        row_max_x = std::max(row_max_x, ix1);
+                        for (int ix = ix0; ix <= ix1; ++ix) {
+                            double c0 = std::max(double(ix), span_start);
+                            double c1 = std::min(double(ix + 1), x);
+                            if (c1 > c0) cov[size_t(ix)] += float((c1 - c0) / double(kSub));
+                        }
+                    }
+                }
+            }
+        }
+        for (int x = row_min_x; x <= row_max_x; ++x) {
+            if (cov[size_t(x)] > 0.0f) {
+                blend_pixel(img, x, y, clip, col.r, col.g, col.b, a * double(cov[size_t(x)]));
+            }
+        }
+    }
+}
+
+void stroke_segment(ImageBuffer& img,
+                    Vec2 p0, Vec2 p1,
+                    double width_px,
+                    const ClipRect& clip,
+                    const ColorRGBA& col,
+                    double global_alpha) {
+    double dx = p1.x - p0.x;
+    double dy = p1.y - p0.y;
+    double len = std::hypot(dx, dy);
+    if (len < 1e-6) return;
+    double half = std::max(0.5, width_px * 0.5);
+    double nx = -dy / len * half;
+    double ny = dx / len * half;
+    Subpath quad;
+    quad.closed = true;
+    quad.pts = {
+        {p0.x + nx, p0.y + ny},
+        {p1.x + nx, p1.y + ny},
+        {p1.x - nx, p1.y - ny},
+        {p0.x - nx, p0.y - ny}
+    };
+    fill_subpaths(img, {quad}, clip, col, global_alpha, false);
+}
+
+void draw_image_bilinear(ImageBuffer& img,
+                         const uint8_t* src, int sw, int sh,
+                         double dx, double dy, double dw, double dh,
+                         const ClipRect& clip, double global_alpha) {
+    if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
+    int x0 = std::max(clip.x0, int(std::floor(dx)));
+    int y0 = std::max(clip.y0, int(std::floor(dy)));
+    int x1 = std::min(clip.x1 - 1, int(std::ceil(dx + dw)));
+    int y1 = std::min(clip.y1 - 1, int(std::ceil(dy + dh)));
+
+    for (int y = y0; y <= y1; ++y) {
+        double v = (double(y) + 0.5 - dy) / dh * double(sh - 1);
+        int sy0 = std::clamp(int(std::floor(v)), 0, sh - 1);
+        int sy1 = std::clamp(sy0 + 1, 0, sh - 1);
+        double fy = v - double(sy0);
+        for (int x = x0; x <= x1; ++x) {
+            double u = (double(x) + 0.5 - dx) / dw * double(sw - 1);
+            int sx0 = std::clamp(int(std::floor(u)), 0, sw - 1);
+            int sx1 = std::clamp(sx0 + 1, 0, sw - 1);
+            double fx = u - double(sx0);
+
+            auto sample = [&](int sx, int sy, int ch) {
+                return double(src[(size_t(sy) * size_t(sw) + size_t(sx)) * 4 + size_t(ch)]) / 255.0;
+            };
+            auto interp = [&](int ch) {
+                double a0 = sample(sx0, sy0, ch) * (1 - fx) + sample(sx1, sy0, ch) * fx;
+                double a1 = sample(sx0, sy1, ch) * (1 - fx) + sample(sx1, sy1, ch) * fx;
+                return a0 * (1 - fy) + a1 * fy;
+            };
+            blend_pixel(img, x, y, clip, interp(0), interp(1), interp(2), interp(3) * global_alpha);
+        }
+    }
+}
+
+void write_be32(uint8_t* dst, uint32_t v) {
+    dst[0] = static_cast<uint8_t>((v >> 24) & 0xff);
+    dst[1] = static_cast<uint8_t>((v >> 16) & 0xff);
+    dst[2] = static_cast<uint8_t>((v >> 8) & 0xff);
+    dst[3] = static_cast<uint8_t>(v & 0xff);
+}
+
+// PackBits RGB scanline encoder for PWG 5102.4 Raster (24-bit RGB pixels, 3 bytes/pixel)
+void packbits_pwg_rgb_line(const uint8_t* rgba_row, int width, std::vector<uint8_t>& out) {
+    int x = 0;
+    while (x < width) {
+        // Check for run of identical RGB pixels
+        int run = 1;
+        while (x + run < width && run < 128) {
+            const uint8_t* p0 = rgba_row + size_t(x) * 4;
+            const uint8_t* p1 = rgba_row + size_t(x + run) * 4;
+            if (p0[0] == p1[0] && p0[1] == p1[1] && p0[2] == p1[2]) {
+                ++run;
+            } else {
+                break;
+            }
+        }
+        if (run >= 2) {
+            out.push_back(static_cast<uint8_t>(run - 1));  // 0..127 -> repeat (n+1) times
+            const uint8_t* p = rgba_row + size_t(x) * 4;
+            out.push_back(p[0]);
+            out.push_back(p[1]);
+            out.push_back(p[2]);
+            x += run;
+        } else {
+            int start = x;
+            int lit = 1;
+            ++x;
+            while (x < width && lit < 128) {
+                if (x + 1 < width) {
+                    const uint8_t* p0 = rgba_row + size_t(x) * 4;
+                    const uint8_t* p1 = rgba_row + size_t(x + 1) * 4;
+                    if (p0[0] == p1[0] && p0[1] == p1[1] && p0[2] == p1[2]) break;
+                }
+                ++lit;
+                ++x;
+            }
+            out.push_back(static_cast<uint8_t>(257 - lit));  // 256..129 -> (257-n) literal pixels
+            for (int k = 0; k < lit; ++k) {
+                const uint8_t* p = rgba_row + size_t(start + k) * 4;
+                out.push_back(p[0]);
+                out.push_back(p[1]);
+                out.push_back(p[2]);
+            }
+        }
+    }
+}
+
+}  // namespace
+
+Status ImageBuffer::save_png(const std::string& path) const {
+    if (width <= 0 || height <= 0 || rgba.size() != size_t(width) * size_t(height) * 4) {
+        return Status::failure("PNG_INVALID", "Invalid ImageBuffer dimensions");
+    }
+    int ok = stbi_write_png(path.c_str(), width, height, 4, rgba.data(), width * 4);
+    if (!ok) return Status::failure("PNG_WRITE", "Failed to write PNG: " + path);
+    return Status::success();
+}
+
+Result<ImageBuffer> render_page(const Document& doc, size_t page_index, double dpi) {
+    if (page_index >= doc.pages.size() || page_index >= doc.manifest.pages.size()) {
+        return Result<ImageBuffer>::failure("RENDER_PAGE", "Page index out of range");
+    }
+    if (dpi <= 0.0 || dpi > 2400.0) {
+        return Result<ImageBuffer>::failure("RENDER_DPI", "DPI must be in (0, 2400]");
+    }
+
+    const auto& pd = doc.manifest.pages[page_index];
+    const auto& page = doc.pages[page_index];
+    const double px_per_mm = dpi / 25.4;
+
+    ImageBuffer img;
+    img.width = std::max(1, int(std::lround(pd.width * px_per_mm)));
+    img.height = std::max(1, int(std::lround(pd.height * px_per_mm)));
+    // Spec Section 7.3: opaque white paper canvas (255, 255, 255, 255)
+    img.rgba.assign(size_t(img.width) * size_t(img.height) * 4, 255);
+
+    // Load embedded TrueType/OpenType fonts into stb_truetype cache
+    struct LoadedFont {
+        stbtt_fontinfo info{};
+        bool valid = false;
+    };
+    std::map<std::string, LoadedFont> font_cache;
+    for (const auto& [fid, fd] : doc.manifest.fonts) {
+        auto ait = doc.assets.find(fd.asset);
+        if (ait == doc.assets.end() || ait->second.size() < 16) continue;
+        LoadedFont lf;
+        if (stbtt_InitFont(&lf.info, ait->second.data(), 0)) {
+            lf.valid = true;
+            font_cache[fid] = lf;
+        }
+    }
+
+    RenderState st;
+    st.mtx = Mat2D{px_per_mm, 0, 0, px_per_mm, 0, 0};
+    st.clip = ClipRect{0, 0, img.width, img.height};
+    std::vector<RenderState> stack;
+    std::vector<Subpath> path;
+
+    auto draw_glyph_at = [&](const stbtt_fontinfo& fi, int gid, float scale,
+                             double gx, double gy, const ColorRGBA& col, double ga) {
+        int w = 0, h = 0, xoff = 0, yoff = 0;
+        unsigned char* bmp = stbtt_GetGlyphBitmapSubpixel(
+            &fi, scale, scale, 0.0f, 0.0f, gid, &w, &h, &xoff, &yoff);
+        if (!bmp) return;
+        int bx = int(std::lround(gx)) + xoff;
+        int by = int(std::lround(gy)) + yoff;
+        for (int py = 0; py < h; ++py) {
+            for (int px = 0; px < w; ++px) {
+                double cov = double(bmp[py * w + px]) / 255.0;
+                if (cov > 0.0) {
+                    blend_pixel(img, bx + px, by + py, st.clip, col.r, col.g, col.b, col.a * ga * cov);
+                }
+            }
+        }
+        stbtt_FreeBitmap(bmp, nullptr);
+    };
+
+    for (const auto& op : page.ops) {
+        switch (op.kind) {
+            case FpgOpKind::Save:
+                if (int(stack.size()) < kMaxGraphicsDepth) stack.push_back(st);
+                break;
+            case FpgOpKind::Restore:
+                if (!stack.empty()) {
+                    st = stack.back();
+                    stack.pop_back();
+                }
+                break;
+            case FpgOpKind::Mtx:
+                st.mtx = st.mtx.mul(Mat2D{op.nums[0], op.nums[1], op.nums[2], op.nums[3], op.nums[4], op.nums[5]});
+                break;
+            case FpgOpKind::Alpha:
+                st.alpha = op.nums[0];
+                break;
+            case FpgOpKind::Fill:
+                st.fill = ColorRGBA{op.nums[0], op.nums[1], op.nums[2], op.nums[3]};
+                break;
+            case FpgOpKind::Stroke:
+                st.stroke = ColorRGBA{op.nums[0], op.nums[1], op.nums[2], op.nums[3]};
+                break;
+            case FpgOpKind::CmykFill: {
+                double c = op.nums[0], m = op.nums[1], y = op.nums[2], k = op.nums[3];
+                st.fill = ColorRGBA{(1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k), op.nums[4]};
+                break;
+            }
+            case FpgOpKind::CmykStroke: {
+                double c = op.nums[0], m = op.nums[1], y = op.nums[2], k = op.nums[3];
+                st.stroke = ColorRGBA{(1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k), op.nums[4]};
+                break;
+            }
+            case FpgOpKind::LineWidth:
+                st.lw_mm = op.nums[0];
+                break;
+            case FpgOpKind::BeginPath:
+                path.clear();
+                break;
+            case FpgOpKind::MoveTo:
+                path.push_back(Subpath{{st.mtx.apply(op.nums[0], op.nums[1])}, false});
+                break;
+            case FpgOpKind::LineTo:
+                if (path.empty()) path.push_back(Subpath{{st.mtx.apply(op.nums[0], op.nums[1])}, false});
+                else path.back().pts.push_back(st.mtx.apply(op.nums[0], op.nums[1]));
+                break;
+            case FpgOpKind::CurveTo: {
+                if (path.empty() || path.back().pts.empty()) break;
+                Vec2 p0 = path.back().pts.back();
+                Vec2 p1 = st.mtx.apply(op.nums[0], op.nums[1]);
+                Vec2 p2 = st.mtx.apply(op.nums[2], op.nums[3]);
+                Vec2 p3 = st.mtx.apply(op.nums[4], op.nums[5]);
+                constexpr int kSteps = 16;
+                for (int s = 1; s <= kSteps; ++s) {
+                    double t = double(s) / double(kSteps);
+                    double u = 1.0 - t;
+                    double x = u*u*u*p0.x + 3*u*u*t*p1.x + 3*u*t*t*p2.x + t*t*t*p3.x;
+                    double y = u*u*u*p0.y + 3*u*u*t*p1.y + 3*u*t*t*p2.y + t*t*t*p3.y;
+                    path.back().pts.push_back({x, y});
+                }
+                break;
+            }
+            case FpgOpKind::ClosePath:
+                if (!path.empty()) path.back().closed = true;
+                break;
+            case FpgOpKind::Rect: {
+                double x = op.nums[0], y = op.nums[1], w = op.nums[2], h = op.nums[3];
+                Subpath r;
+                r.closed = true;
+                r.pts = {
+                    st.mtx.apply(x, y),
+                    st.mtx.apply(x + w, y),
+                    st.mtx.apply(x + w, y + h),
+                    st.mtx.apply(x, y + h)
+                };
+                path.push_back(std::move(r));
+                break;
+            }
+            case FpgOpKind::DoFill:
+                fill_subpaths(img, path, st.clip, st.fill, st.alpha, false);
+                path.clear();
+                break;
+            case FpgOpKind::DoFillEo:
+                fill_subpaths(img, path, st.clip, st.fill, st.alpha, true);
+                path.clear();
+                break;
+            case FpgOpKind::DoStroke: {
+                double lw_px = st.lw_mm * st.mtx.scale_avg();
+                for (const auto& sp : path) {
+                    for (size_t i = 1; i < sp.pts.size(); ++i) {
+                        stroke_segment(img, sp.pts[i - 1], sp.pts[i], lw_px, st.clip, st.stroke, st.alpha);
+                    }
+                    if (sp.closed && sp.pts.size() >= 2) {
+                        stroke_segment(img, sp.pts.back(), sp.pts.front(), lw_px, st.clip, st.stroke, st.alpha);
+                    }
+                }
+                path.clear();
+                break;
+            }
+            case FpgOpKind::Clip: {
+                if (!path.empty()) {
+                    double min_x = 1e9, min_y = 1e9, max_x = -1e9, max_y = -1e9;
+                    for (const auto& sp : path) {
+                        for (const auto& pt : sp.pts) {
+                            min_x = std::min(min_x, pt.x);
+                            min_y = std::min(min_y, pt.y);
+                            max_x = std::max(max_x, pt.x);
+                            max_y = std::max(max_y, pt.y);
+                        }
+                    }
+                    st.clip.x0 = std::max(st.clip.x0, int(std::floor(min_x)));
+                    st.clip.y0 = std::max(st.clip.y0, int(std::floor(min_y)));
+                    st.clip.x1 = std::min(st.clip.x1, int(std::ceil(max_x)));
+                    st.clip.y1 = std::min(st.clip.y1, int(std::ceil(max_y)));
+                }
+                path.clear();
+                break;
+            }
+            case FpgOpKind::Font:
+                st.font_id = op.str_arg;
+                st.font_size_mm = op.nums[0];
+                break;
+            case FpgOpKind::Text: {
+                auto fit = font_cache.find(st.font_id);
+                if (fit == font_cache.end() || !fit->second.valid) break;
+                const auto& fi = fit->second.info;
+                double font_px = st.font_size_mm * st.mtx.scale_y();
+                float scale = stbtt_ScaleForPixelHeight(&fi, static_cast<float>(font_px));
+                Vec2 pen = st.mtx.apply(op.nums[0], op.nums[1]);
+                size_t pos = 0;
+                uint32_t cp = 0;
+                int prev_gid = 0;
+                while (next_utf8(op.text_arg, pos, cp)) {
+                    int gid = stbtt_FindGlyphIndex(&fi, int(cp));
+                    if (prev_gid != 0) {
+                        pen.x += double(stbtt_GetGlyphKernAdvance(&fi, prev_gid, gid)) * double(scale);
+                    }
+                    draw_glyph_at(fi, gid, scale, pen.x, pen.y, st.fill, st.alpha);
+                    int adv = 0, lsb = 0;
+                    stbtt_GetGlyphHMetrics(&fi, gid, &adv, &lsb);
+                    pen.x += double(adv) * double(scale);
+                    prev_gid = gid;
+                }
+                break;
+            }
+            case FpgOpKind::Glyphs: {
+                auto fit = font_cache.find(st.font_id);
+                if (fit == font_cache.end() || !fit->second.valid) break;
+                const auto& fi = fit->second.info;
+                double font_px = st.font_size_mm * st.mtx.scale_y();
+                float scale = stbtt_ScaleForPixelHeight(&fi, static_cast<float>(font_px));
+                Vec2 pen = st.mtx.apply(op.nums[0], op.nums[1]);
+                for (const auto& ga : op.glyphs) {
+                    draw_glyph_at(fi, int(ga.gid), scale, pen.x, pen.y, st.fill, st.alpha);
+                    pen.x += ga.dx * st.mtx.scale_avg();
+                    if (ga.has_dy) pen.y += ga.dy * st.mtx.scale_avg();
+                }
+                break;
+            }
+            case FpgOpKind::Image: {
+                auto ait = doc.assets.find(op.str_arg);
+                if (ait == doc.assets.end()) break;
+                int iw = 0, ih = 0, comp = 0;
+                unsigned char* pixels = stbi_load_from_memory(
+                    ait->second.data(), int(ait->second.size()), &iw, &ih, &comp, 4);
+                if (!pixels) break;
+                Vec2 p0 = st.mtx.apply(op.nums[0], op.nums[1]);
+                Vec2 p1 = st.mtx.apply(op.nums[0] + op.nums[2], op.nums[1] + op.nums[3]);
+                draw_image_bilinear(img, pixels, iw, ih, p0.x, p0.y, p1.x - p0.x, p1.y - p0.y, st.clip, st.alpha);
+                stbi_image_free(pixels);
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    return Result<ImageBuffer>::success(std::move(img));
+}
+
+Status export_pwg_raster(const Document& doc, const std::string& out_path, int dpi) {
+    if (dpi <= 0 || dpi > 2400) {
+        return Status::failure("PWG_DPI", "Invalid PWG Raster DPI");
+    }
+    std::ofstream ofs(out_path, std::ios::binary | std::ios::trunc);
+    if (!ofs) return Status::failure("IO_WRITE", "Failed to open PWG output: " + out_path);
+
+    // PWG 5102.4 sync word "RaS2"
+    ofs.write("RaS2", 4);
+
+    for (size_t i = 0; i < doc.pages.size(); ++i) {
+        auto img_res = render_page(doc, i, double(dpi));
+        if (!img_res) return Status::failure(img_res.error().code, img_res.error().message);
+        const auto& img = img_res.value();
+
+        // 1796-byte PWG 5102.4 Page Header (big-endian)
+        std::array<uint8_t, 1796> hdr{};
+        std::memcpy(hdr.data(), "PwgRaster", 9);
+        write_be32(hdr.data() + 276, static_cast<uint32_t>(dpi));           // HWResolution X
+        write_be32(hdr.data() + 280, static_cast<uint32_t>(dpi));           // HWResolution Y
+        write_be32(hdr.data() + 372, static_cast<uint32_t>(img.width));     // cupsWidth
+        write_be32(hdr.data() + 376, static_cast<uint32_t>(img.height));    // cupsHeight
+        write_be32(hdr.data() + 384, 8);                                    // cupsBitsPerColor = 8
+        write_be32(hdr.data() + 388, 24);                                   // cupsBitsPerPixel = 24 (RGB)
+        write_be32(hdr.data() + 392, static_cast<uint32_t>(img.width * 3)); // cupsBytesPerLine
+        write_be32(hdr.data() + 396, 0);                                    // cupsColorOrder = chunky (0)
+        write_be32(hdr.data() + 400, 19);                                   // cupsColorSpace = sRGB (19)
+        write_be32(hdr.data() + 420, 3);                                    // cupsNumColors = 3
+        ofs.write(reinterpret_cast<const char*>(hdr.data()), static_cast<std::streamsize>(hdr.size()));
+
+        std::vector<uint8_t> line_buf;
+        line_buf.reserve(size_t(img.width) * 4);
+        for (int y = 0; y < img.height; ++y) {
+            line_buf.clear();
+            line_buf.push_back(0);  // line repeat count = 0 (1 line)
+            packbits_pwg_rgb_line(img.rgba.data() + size_t(y) * size_t(img.width) * 4, img.width, line_buf);
+            ofs.write(reinterpret_cast<const char*>(line_buf.data()),
+                      static_cast<std::streamsize>(line_buf.size()));
+        }
+    }
+
+    return ofs ? Status::success() : Status::failure("IO_WRITE", "Failed writing PWG Raster file");
+}
+
+}  // namespace folio

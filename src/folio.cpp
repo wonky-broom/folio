@@ -756,10 +756,22 @@ Document Document::create_demo() {
     doc.manifest.description = "A self-contained, AI-safe, archival Folio v1.0 demonstration document.";
     doc.manifest.rights = "CC0-1.0";
 
-    // Minimal placeholder font asset (real documents embed subsetted .otf/.ttf)
-    std::string font_asset = doc.add_asset("ttf", {'O', 'T', 'T', 'O', 0, 1, 0, 0});
-    doc.manifest.fonts["f_body"] = FontDescriptor{font_asset, "Inter", "normal", 400};
-    doc.manifest.fonts["f_bold"] = FontDescriptor{font_asset, "Inter", "normal", 700};
+    // Embed real TrueType fonts when present on the host, falling back to minimal placeholder
+    auto load_or_fallback = [](const char* path) -> std::vector<uint8_t> {
+        FILE* f = std::fopen(path, "rb");
+        if (!f) return {'O', 'T', 'T', 'O', 0, 1, 0, 0};
+        std::fseek(f, 0, SEEK_END);
+        long sz = std::ftell(f);
+        std::fseek(f, 0, SEEK_SET);
+        std::vector<uint8_t> buf(sz > 0 ? size_t(sz) : 0);
+        if (!buf.empty() && std::fread(buf.data(), 1, buf.size(), f) != buf.size()) buf.clear();
+        std::fclose(f);
+        return buf.empty() ? std::vector<uint8_t>{'O', 'T', 'T', 'O', 0, 1, 0, 0} : buf;
+    };
+    std::string body_asset = doc.add_asset("ttf", load_or_fallback("/usr/share/fonts/truetype/lato/Lato-Regular.ttf"));
+    std::string bold_asset = doc.add_asset("ttf", load_or_fallback("/usr/share/fonts/truetype/lato/Lato-Bold.ttf"));
+    doc.manifest.fonts["f_body"] = FontDescriptor{body_asset, "Lato", "normal", 400};
+    doc.manifest.fonts["f_bold"] = FontDescriptor{bold_asset, "Lato", "normal", 700};
     doc.manifest.pages.push_back(PageDescriptor{"pages/0001.fpg", 210.0, 297.0, 0.0});
 
     doc.semantic.id = "root";

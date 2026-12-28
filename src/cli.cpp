@@ -1,6 +1,7 @@
 #include "folio/crypto.hpp"
 #include "folio/folio.hpp"
 #include "folio/markdown.hpp"
+#include "folio/render.hpp"
 
 #include <ctime>
 #include <fstream>
@@ -21,7 +22,9 @@ void print_usage() {
         << "  folio text <file.folio>                          Extract clean UTF-8 plain text from semantic.json\n"
         << "  folio md <file.folio>                            Extract clean Markdown from semantic.json\n"
         << "  folio keygen <secret.key> <public.key>           Generate an audited Ed25519 signing keypair\n"
-        << "  folio sign <in.folio> <secret.key> <signer> <out.folio>  Attach an Ed25519 signature\n";
+        << "  folio sign <in.folio> <secret.key> <signer> <out.folio>  Attach an Ed25519 signature\n"
+        << "  folio render <file.folio> <out_prefix> [dpi]     Rasterize pages to <out_prefix>-0001.png (default 150 DPI)\n"
+        << "  folio raster <file.folio> <out.pwg> [dpi]        Export PWG 5102.4 Raster for IPP printing (default 300 DPI)\n";
 }
 
 std::string now_utc_iso() {
@@ -163,6 +166,50 @@ int main(int argc, char** argv) {
                           << " [" << sr.value().alg << ", " << sr.value().created << "]\n";
             }
         }
+        return 0;
+    }
+
+    if (cmd == "render" && argc >= 4) {
+        auto res = folio::Document::load_file(argv[2]);
+        if (!res) {
+            std::cerr << "Error [" << res.error().code << "]: " << res.error().message << "\n";
+            return 1;
+        }
+        double dpi = (argc >= 5) ? std::stod(argv[4]) : 150.0;
+        const auto& doc = res.value();
+        for (size_t i = 0; i < doc.pages.size(); ++i) {
+            auto img = folio::render_page(doc, i, dpi);
+            if (!img) {
+                std::cerr << "Error [" << img.error().code << "]: " << img.error().message << "\n";
+                return 1;
+            }
+            char num[32];
+            std::snprintf(num, sizeof(num), "-%04zu.png", i + 1);
+            std::string out_path = std::string(argv[3]) + num;
+            auto st = img.value().save_png(out_path);
+            if (!st) {
+                std::cerr << "Error [" << st.error().code << "]: " << st.error().message << "\n";
+                return 1;
+            }
+            std::cout << "Rendered " << out_path << " (" << img.value().width << "x" << img.value().height << ")\n";
+        }
+        return 0;
+    }
+
+    if (cmd == "raster" && argc >= 4) {
+        auto res = folio::Document::load_file(argv[2]);
+        if (!res) {
+            std::cerr << "Error [" << res.error().code << "]: " << res.error().message << "\n";
+            return 1;
+        }
+        int dpi = (argc >= 5) ? std::stoi(argv[4]) : 300;
+        auto st = folio::export_pwg_raster(res.value(), argv[3], dpi);
+        if (!st) {
+            std::cerr << "Error [" << st.error().code << "]: " << st.error().message << "\n";
+            return 1;
+        }
+        std::cout << "Exported PWG Raster " << argv[3] << " (" << res.value().pages.size()
+                  << " page(s) at " << dpi << " DPI)\n";
         return 0;
     }
 
