@@ -9,7 +9,7 @@ Folio is a clean-room replacement for PDF designed for 100-year longevity, zero 
 - **Strict Archival ZIP Container:** Inspectable with any standard ZIP tool and text editor a century from now (`STORE` / `DEFLATE`, canonical sorted entries, `mimetype` first).
 - **Terse, Readable Visual Pages (`.fpg`):** Line-oriented UTF-8 2D vector display lists (~22 opcodes) with top-left point coordinates.
 - **Zero Executable Code:** No JavaScript, no macros, no external network fetches, no launch actions.
-- **Tamper-Evident & Parity-Checked:** Canonical SHA-256 `integrity.json`, detached Ed25519/post-quantum-ready signatures, and mandatory semantic-to-visual text parity verification.
+- **Tamper-Evident & AI-Safe:** Canonical SHA-256 `integrity.json`, detached Ed25519/post-quantum-ready signatures, mandatory provenance (`origin`/`generator`), mandatory spatial node index (`index.json`), and semantic-visual parity + visibility rules that block hidden prompt-injection text.
 - **Tiny Implementation Footprint:** A complete C11 parser, validator, signer, and 2D rasterizer fits in ~3,000–4,500 LOC (compared to 300k–1.5M+ LOC for PDF engines).
 
 ## Specification
