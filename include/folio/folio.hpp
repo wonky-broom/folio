@@ -1,5 +1,6 @@
 #pragma once
 
+#include "folio/crypto.hpp"
 #include "folio/fpg.hpp"
 #include "folio/json.hpp"
 #include "folio/sha256.hpp"
@@ -46,7 +47,19 @@ public:
     Result<std::vector<uint8_t>> save_bytes();
     Status save_file(const std::string& path);
 
-    // Run full Folio v1.0 conformance, integrity, parity, and anti-hidden-text validation
+    // Sign the canonical integrity.json using any pluggable Signer (e.g. Ed25519Signer).
+    // Supports multi-party signing: calling sign() multiple times appends detached signatures
+    // without invalidating earlier signatures.
+    Status sign(const Signer& signer,
+                const std::string& signer_name,
+                const std::string& created_iso,
+                const std::string& sig_id = "");
+
+    // Verify all detached signatures in signatures/*.sig.json against raw integrity.json bytes.
+    static ValidationReport verify_archive_signatures(const ZipArchive& zip,
+                                                      const Verifier* custom_verifier = nullptr);
+
+    // Run full Folio v1.0 conformance, integrity, signature, parity, and anti-hidden-text validation
     ValidationReport validate() const;
 
     // Extract clean UTF-8 plain text or Markdown directly from semantic.json

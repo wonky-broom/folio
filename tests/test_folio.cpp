@@ -1,4 +1,6 @@
+#include "folio/crypto.hpp"
 #include "folio/folio.hpp"
+#include "folio/markdown.hpp"
 
 #include <cassert>
 #include <iostream>
@@ -165,6 +167,69 @@ void test_security_parity_and_hidden_text() {
     }
 }
 
+void test_ed25519_signing_and_multi_sign() {
+    auto kp_a = Ed25519KeyPair::generate();
+    auto kp_b = Ed25519KeyPair::generate();
+    check(kp_a.ok() && kp_b.ok(), "ed25519 keygen via Monocypher");
+
+    auto doc = Document::create_demo();
+    Ed25519Signer signer_a(kp_a.value());
+    Ed25519Signer signer_b(kp_b.value());
+
+    check(doc.sign(signer_a, "Alice <alice@example.com>", "2026-12-28T12:00:00Z", "01-alice").ok(),
+          "party A signs document");
+    check(doc.sign(signer_b, "Bob <bob@example.com>", "2026-12-28T12:05:00Z", "02-bob").ok(),
+          "party B counter-signs document");
+
+    auto bytes = doc.save_bytes();
+    check(bytes.ok(), "save multi-signed .folio");
+    auto rep = Document::validate_bytes(bytes.value().data(), bytes.value().size());
+    check(rep.valid(), "multi-signed .folio passes full cryptographic verification");
+
+    // Mutate document after signing (keep old signatures) -> MUST fail SIGNATURE_TAMPER
+    doc.semantic.children[0].text = "Altered Title";
+    doc.pages[0].ops[7].text_arg = "Altered Title";
+    auto tampered_bytes = doc.save_bytes();
+    check(tampered_bytes.ok(), "save altered document with stale signatures");
+    auto trep = Document::validate_bytes(tampered_bytes.value().data(), tampered_bytes.value().size());
+    check(!trep.valid() && has_issue_code(trep, "SIGNATURE_TAMPER"),
+          "editing signed document immediately invalidates signatures");
+
+    // Adding an overlay annotation MUST NOT invalidate base signatures
+    auto doc2 = Document::create_demo();
+    check(doc2.sign(signer_a, "Alice", "2026-12-28T12:00:00Z", "01-alice").ok(), "sign doc2");
+    doc2.overlays["overlays/01-note.json"] = R"({"author":"Bob","text":"Looks great!"})";
+    auto ov_bytes = doc2.save_bytes();
+    check(ov_bytes.ok(), "save signed doc with overlay");
+    auto ov_rep = Document::validate_bytes(ov_bytes.value().data(), ov_bytes.value().size());
+    check(ov_rep.valid(), "overlay annotation preserves base document signature");
+}
+
+void test_markdown_compiler() {
+    std::string md =
+        "# Service Proposal\n\n"
+        "This document is compiled directly from Markdown into a Folio v1.0 archive.\n\n"
+        "## Deliverables\n\n"
+        "- Strict ISO/IEC 21320-1 container\n"
+        "- Audited Ed25519 signatures via Monocypher\n"
+        "- Mandatory semantic-visual parity\n\n"
+        "> Digital paper that computers can actually read.\n\n"
+        "| Item | Price |\n"
+        "| --- | --- |\n"
+        "| Audit | $1,200 |\n"
+        "| Implementation | $3,500 |\n";
+
+    auto doc = compile_markdown(md);
+    auto bytes = doc.save_bytes();
+    check(bytes.ok(), "markdown -> folio save_bytes");
+    auto rep = Document::validate_bytes(bytes.value().data(), bytes.value().size());
+    check(rep.valid(), "markdown-compiled .folio passes full v1.0 validation + parity");
+
+    auto extracted = doc.extract_markdown();
+    check(extracted.find("# Service Proposal") != std::string::npos, "markdown H1 roundtrip");
+    check(extracted.find("| Audit | $1,200 |") != std::string::npos, "markdown table roundtrip");
+}
+
 }  // namespace
 
 int main() {
@@ -174,6 +239,8 @@ int main() {
     test_fpg_roundtrip();
     test_folio_roundtrip_and_tamper();
     test_security_parity_and_hidden_text();
+    test_ed25519_signing_and_multi_sign();
+    test_markdown_compiler();
 
     std::cout << "All " << g_passed << " Folio v1.0 conformance checks PASSED!\n";
     return 0;

@@ -1,0 +1,87 @@
+#pragma once
+
+#include "folio/types.hpp"
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace folio {
+
+struct Ed25519KeyPair {
+    std::array<uint8_t, 64> secret_key{};
+    std::array<uint8_t, 32> public_key{};
+
+    ~Ed25519KeyPair();
+    Ed25519KeyPair() = default;
+    Ed25519KeyPair(const Ed25519KeyPair&) = default;
+    Ed25519KeyPair& operator=(const Ed25519KeyPair&) = default;
+
+    static Result<Ed25519KeyPair> generate();
+    static Ed25519KeyPair from_seed(const std::array<uint8_t, 32>& seed);
+
+    std::string public_key_base64() const;
+    std::string secret_key_base64() const;
+
+    Status save_secret_key_file(const std::string& path) const;
+    Status save_public_key_file(const std::string& path) const;
+    static Result<Ed25519KeyPair> load_secret_key_file(const std::string& path);
+};
+
+// Pluggable cryptographic signing interface (supports Ed25519 default, or custom HSM/ML-DSA backends)
+class Signer {
+public:
+    virtual ~Signer() = default;
+    virtual std::string algorithm() const = 0;
+    virtual std::string public_key_base64() const = 0;
+    virtual Result<std::vector<uint8_t>> sign(const uint8_t* msg, size_t len) const = 0;
+};
+
+class Verifier {
+public:
+    virtual ~Verifier() = default;
+    virtual bool supports(std::string_view alg) const = 0;
+    virtual bool verify(std::string_view alg,
+                        const std::vector<uint8_t>& public_key,
+                        const std::vector<uint8_t>& signature,
+                        const uint8_t* msg,
+                        size_t len) const = 0;
+};
+
+// Default audited Monocypher RFC 8032 Ed25519 Signer & Verifier
+class Ed25519Signer final : public Signer {
+public:
+    explicit Ed25519Signer(Ed25519KeyPair kp) : kp_(std::move(kp)) {}
+    std::string algorithm() const override { return "ed25519"; }
+    std::string public_key_base64() const override { return kp_.public_key_base64(); }
+    Result<std::vector<uint8_t>> sign(const uint8_t* msg, size_t len) const override;
+
+private:
+    Ed25519KeyPair kp_;
+};
+
+class Ed25519Verifier final : public Verifier {
+public:
+    bool supports(std::string_view alg) const override { return alg == "ed25519"; }
+    bool verify(std::string_view alg,
+                const std::vector<uint8_t>& public_key,
+                const std::vector<uint8_t>& signature,
+                const uint8_t* msg,
+                size_t len) const override;
+};
+
+struct SignatureRecord {
+    std::string alg;
+    std::string created;
+    std::string integrity_sha256;
+    std::string public_key_b64;
+    std::string signature_b64;
+    std::string signer;
+
+    static Result<SignatureRecord> parse_json(std::string_view json_text);
+    std::string to_canonical_json() const;
+};
+
+}  // namespace folio

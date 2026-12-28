@@ -1,10 +1,13 @@
+CC       := gcc
 CXX      := g++
 AR       := ar
-CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Wpedantic -Iinclude
+CFLAGS   := -std=c11 -O2 -Wall -Wextra -Ithird_party/monocypher
+CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Wpedantic -Iinclude -Ithird_party/monocypher
 
 BUILD_DIR := build
-LIB_SRCS  := src/sha256.cpp src/json.cpp src/zip.cpp src/fpg.cpp src/folio.cpp
+LIB_SRCS  := src/sha256.cpp src/json.cpp src/zip.cpp src/fpg.cpp src/crypto.cpp src/folio.cpp src/markdown.cpp
 LIB_OBJS  := $(patsubst src/%.cpp,$(BUILD_DIR)/%.o,$(LIB_SRCS))
+MONO_OBJS := $(BUILD_DIR)/monocypher.o $(BUILD_DIR)/monocypher-ed25519.o
 
 LIB       := $(BUILD_DIR)/libfolio.a
 CLI       := $(BUILD_DIR)/folio
@@ -17,10 +20,16 @@ all: $(LIB) $(CLI)
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
+$(BUILD_DIR)/monocypher.o: third_party/monocypher/monocypher.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/monocypher-ed25519.o: third_party/monocypher/monocypher-ed25519.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/%.o: src/%.cpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(LIB): $(LIB_OBJS)
+$(LIB): $(LIB_OBJS) $(MONO_OBJS)
 	$(AR) rcs $@ $^
 
 $(CLI): src/cli.cpp $(LIB) | $(BUILD_DIR)

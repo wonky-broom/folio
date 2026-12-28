@@ -447,6 +447,81 @@ Result<std::vector<uint8_t>> Document::save_bytes() {
     return zip.write_bytes();
 }
 
+Status Document::sign(const Signer& signer,
+                      const std::string& signer_name,
+                      const std::string& created_iso,
+                      const std::string& sig_id) {
+    // Serialize base document first to compute canonical integrity.json bytes
+    auto bytes = save_bytes();
+    if (!bytes) return Status::failure(bytes.error().code, bytes.error().message);
+    auto zip_res = ZipArchive::read_bytes(bytes.value().data(), bytes.value().size());
+    if (!zip_res) return Status::failure(zip_res.error().code, zip_res.error().message);
+    const auto* integ = zip_res.value().get_entry("integrity.json");
+    if (!integ) return Status::failure("INTEGRITY_MISSING", "Failed to build integrity.json");
+
+    auto sig_bytes = signer.sign(integ->data.data(), integ->data.size());
+    if (!sig_bytes) return Status::failure(sig_bytes.error().code, sig_bytes.error().message);
+
+    SignatureRecord rec;
+    rec.alg = signer.algorithm();
+    rec.created = created_iso;
+    rec.integrity_sha256 = Sha256::hex(integ->data);
+    rec.public_key_b64 = signer.public_key_base64();
+    rec.signature_b64 = base64_encode(sig_bytes.value().data(), sig_bytes.value().size());
+    rec.signer = signer_name;
+
+    std::string id = sig_id;
+    if (id.empty()) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%02zu-sig", signatures.size() + 1);
+        id = buf;
+    }
+    signatures["signatures/" + id + ".sig.json"] = rec.to_canonical_json();
+    return Status::success();
+}
+
+ValidationReport Document::verify_archive_signatures(const ZipArchive& zip,
+                                                     const Verifier* custom_verifier) {
+    ValidationReport report;
+    const auto* integ = zip.get_entry("integrity.json");
+    if (!integ) {
+        report.add_error("INTEGRITY_MISSING", "Cannot verify signatures without integrity.json");
+        return report;
+    }
+    std::string actual_integ_hash = Sha256::hex(integ->data);
+    Ed25519Verifier default_verifier;
+    const Verifier* v = custom_verifier ? custom_verifier : &default_verifier;
+
+    for (const auto& [name, entry] : zip.entries()) {
+        if (!name.starts_with("signatures/") || !name.ends_with(".sig.json")) continue;
+        std::string_view sv(reinterpret_cast<const char*>(entry.data.data()), entry.data.size());
+        auto rec_res = SignatureRecord::parse_json(sv);
+        if (!rec_res) {
+            report.add_error(rec_res.error().code, name + ": " + rec_res.error().message);
+            continue;
+        }
+        const auto& rec = rec_res.value();
+        if (rec.integrity_sha256 != actual_integ_hash) {
+            report.add_error("SIGNATURE_TAMPER",
+                             name + ": integrity_sha256 mismatch (document altered after signing)");
+            continue;
+        }
+        if (!v->supports(rec.alg)) {
+            report.add_warning("SIGNATURE_ALG", name + ": unsupported signature algorithm '" + rec.alg + "'");
+            continue;
+        }
+        bool pk_ok = false, sig_ok = false;
+        auto pk = base64_decode(rec.public_key_b64, &pk_ok);
+        auto sig = base64_decode(rec.signature_b64, &sig_ok);
+        if (!pk_ok || !sig_ok ||
+            !v->verify(rec.alg, pk, sig, integ->data.data(), integ->data.size())) {
+            report.add_error("SIGNATURE_INVALID",
+                             name + ": cryptographic signature verification FAILED for " + rec.signer);
+        }
+    }
+    return report;
+}
+
 Status Document::save_file(const std::string& path) {
     auto bytes = save_bytes();
     if (!bytes) return Status::failure(bytes.error().code, bytes.error().message);
@@ -618,6 +693,10 @@ ValidationReport Document::validate_bytes(const uint8_t* data, size_t len, const
             }
         }
     }
+
+    // Verify all detached cryptographic signatures if present
+    auto sig_rep = verify_archive_signatures(zip);
+    for (auto& iss : sig_rep.issues) report.issues.push_back(std::move(iss));
 
     auto doc_res = load_bytes(data, len, limits);
     if (!doc_res) {
