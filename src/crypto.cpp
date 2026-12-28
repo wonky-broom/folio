@@ -146,4 +146,147 @@ std::string SignatureRecord::to_canonical_json() const {
     return JsonValue(std::move(o)).dump_canonical();
 }
 
+namespace {
+
+constexpr size_t kEncHeaderLen = 8 + 1 + 4 + 4 + 16 + 24;  // 57 bytes AAD
+constexpr size_t kEncMacLen = 16;
+
+void write_le32(uint8_t* dst, uint32_t v) {
+    dst[0] = static_cast<uint8_t>(v & 0xff);
+    dst[1] = static_cast<uint8_t>((v >> 8) & 0xff);
+    dst[2] = static_cast<uint8_t>((v >> 16) & 0xff);
+    dst[3] = static_cast<uint8_t>((v >> 24) & 0xff);
+}
+
+uint32_t read_le32(const uint8_t* src) {
+    return uint32_t(src[0]) | (uint32_t(src[1]) << 8) |
+           (uint32_t(src[2]) << 16) | (uint32_t(src[3]) << 24);
+}
+
+}  // namespace
+
+Result<std::vector<uint8_t>> encrypt_folio_bytes(const uint8_t* plain,
+                                                 size_t len,
+                                                 std::string_view passphrase,
+                                                 uint32_t argon2_kib,
+                                                 uint32_t argon2_passes) {
+    if (passphrase.empty()) {
+        return Result<std::vector<uint8_t>>::failure("ENC_PASS", "Passphrase must not be empty");
+    }
+    if (argon2_kib < 64) argon2_kib = 64;
+    if (argon2_passes < 1) argon2_passes = 1;
+
+    uint8_t salt[16]{};
+    uint8_t nonce[24]{};
+    if (!fill_random_bytes(salt, sizeof(salt)) || !fill_random_bytes(nonce, sizeof(nonce))) {
+        return Result<std::vector<uint8_t>>::failure("CRYPTO_RNG", "Failed to generate salt/nonce");
+    }
+
+    uint8_t key[32]{};
+    std::vector<uint8_t> work_area(size_t(argon2_kib) * 1024);
+    crypto_argon2_config cfg{CRYPTO_ARGON2_ID, argon2_kib, argon2_passes, 1};
+    crypto_argon2_inputs inp{
+        reinterpret_cast<const uint8_t*>(passphrase.data()), salt,
+        static_cast<uint32_t>(passphrase.size()), sizeof(salt)
+    };
+    crypto_argon2(key, sizeof(key), work_area.data(), cfg, inp, crypto_argon2_no_extras);
+    crypto_wipe(work_area.data(), work_area.size());
+
+    std::vector<uint8_t> out(kEncHeaderLen + kEncMacLen + len);
+    std::memcpy(out.data(), "FOLIOENC", 8);
+    out[8] = 1;
+    write_le32(out.data() + 9, argon2_kib);
+    write_le32(out.data() + 13, argon2_passes);
+    std::memcpy(out.data() + 17, salt, 16);
+    std::memcpy(out.data() + 33, nonce, 24);
+
+    crypto_aead_lock(out.data() + kEncHeaderLen + kEncMacLen,
+                     out.data() + kEncHeaderLen,
+                     key, nonce,
+                     out.data(), kEncHeaderLen,
+                     plain, len);
+    crypto_wipe(key, sizeof(key));
+    return Result<std::vector<uint8_t>>::success(std::move(out));
+}
+
+Result<std::vector<uint8_t>> decrypt_folio_bytes(const uint8_t* enc,
+                                                 size_t len,
+                                                 std::string_view passphrase) {
+    if (len < kEncHeaderLen + kEncMacLen || std::memcmp(enc, "FOLIOENC", 8) != 0) {
+        return Result<std::vector<uint8_t>>::failure("ENC_HEADER", "Not a valid .folio.enc envelope");
+    }
+    if (enc[8] != 1) {
+        return Result<std::vector<uint8_t>>::failure("ENC_VERSION", "Unsupported .folio.enc version");
+    }
+    uint32_t nb_blocks = read_le32(enc + 9);
+    uint32_t nb_passes = read_le32(enc + 13);
+    if (nb_blocks < 8 || nb_blocks > 1048576 || nb_passes < 1 || nb_passes > 100) {
+        return Result<std::vector<uint8_t>>::failure("ENC_PARAMS", "Argon2id parameters out of safe bounds");
+    }
+    const uint8_t* salt = enc + 17;
+    const uint8_t* nonce = enc + 33;
+    const uint8_t* mac = enc + kEncHeaderLen;
+    const uint8_t* ct = enc + kEncHeaderLen + kEncMacLen;
+    size_t ct_len = len - (kEncHeaderLen + kEncMacLen);
+
+    uint8_t key[32]{};
+    std::vector<uint8_t> work_area(size_t(nb_blocks) * 1024);
+    crypto_argon2_config cfg{CRYPTO_ARGON2_ID, nb_blocks, nb_passes, 1};
+    crypto_argon2_inputs inp{
+        reinterpret_cast<const uint8_t*>(passphrase.data()), salt,
+        static_cast<uint32_t>(passphrase.size()), 16
+    };
+    crypto_argon2(key, sizeof(key), work_area.data(), cfg, inp, crypto_argon2_no_extras);
+    crypto_wipe(work_area.data(), work_area.size());
+
+    std::vector<uint8_t> plain(ct_len);
+    int rc = crypto_aead_unlock(plain.data(), mac, key, nonce, enc, kEncHeaderLen, ct, ct_len);
+    crypto_wipe(key, sizeof(key));
+    if (rc != 0) {
+        crypto_wipe(plain.data(), plain.size());
+        return Result<std::vector<uint8_t>>::failure("ENC_AUTH", "Decryption failed (wrong passphrase or tampered ciphertext)");
+    }
+    return Result<std::vector<uint8_t>>::success(std::move(plain));
+}
+
+Status encrypt_folio_file(const std::string& in_path,
+                          const std::string& out_path,
+                          std::string_view passphrase,
+                          uint32_t argon2_kib,
+                          uint32_t argon2_passes) {
+    std::ifstream ifs(in_path, std::ios::binary | std::ios::ate);
+    if (!ifs) return Status::failure("IO_READ", "Failed to open: " + in_path);
+    auto sz = ifs.tellg();
+    std::vector<uint8_t> buf(sz > 0 ? size_t(sz) : 0);
+    ifs.seekg(0);
+    if (!buf.empty() && !ifs.read(reinterpret_cast<char*>(buf.data()), sz)) {
+        return Status::failure("IO_READ", "Failed to read: " + in_path);
+    }
+    auto enc = encrypt_folio_bytes(buf.data(), buf.size(), passphrase, argon2_kib, argon2_passes);
+    if (!enc) return Status::failure(enc.error().code, enc.error().message);
+    std::ofstream ofs(out_path, std::ios::binary | std::ios::trunc);
+    if (!ofs) return Status::failure("IO_WRITE", "Failed to open: " + out_path);
+    ofs.write(reinterpret_cast<const char*>(enc.value().data()), static_cast<std::streamsize>(enc.value().size()));
+    return ofs ? Status::success() : Status::failure("IO_WRITE", "Failed to write: " + out_path);
+}
+
+Status decrypt_folio_file(const std::string& in_path,
+                          const std::string& out_path,
+                          std::string_view passphrase) {
+    std::ifstream ifs(in_path, std::ios::binary | std::ios::ate);
+    if (!ifs) return Status::failure("IO_READ", "Failed to open: " + in_path);
+    auto sz = ifs.tellg();
+    std::vector<uint8_t> buf(sz > 0 ? size_t(sz) : 0);
+    ifs.seekg(0);
+    if (!buf.empty() && !ifs.read(reinterpret_cast<char*>(buf.data()), sz)) {
+        return Status::failure("IO_READ", "Failed to read: " + in_path);
+    }
+    auto dec = decrypt_folio_bytes(buf.data(), buf.size(), passphrase);
+    if (!dec) return Status::failure(dec.error().code, dec.error().message);
+    std::ofstream ofs(out_path, std::ios::binary | std::ios::trunc);
+    if (!ofs) return Status::failure("IO_WRITE", "Failed to open: " + out_path);
+    ofs.write(reinterpret_cast<const char*>(dec.value().data()), static_cast<std::streamsize>(dec.value().size()));
+    return ofs ? Status::success() : Status::failure("IO_WRITE", "Failed to write: " + out_path);
+}
+
 }  // namespace folio

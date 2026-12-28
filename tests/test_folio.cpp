@@ -4,6 +4,7 @@
 #include "folio/render.hpp"
 
 #include <cassert>
+#include <cmath>
 #include <iostream>
 #include <string>
 
@@ -254,6 +255,73 @@ void test_rasterizer_and_pwg() {
     std::remove("/tmp/folio_test.pwg");
 }
 
+void test_encryption_envelope() {
+    auto doc = Document::create_demo();
+    auto plain = doc.save_bytes();
+    check(plain.ok(), "save demo before encrypt");
+
+    // Fast Argon2id params (1 MiB, 1 pass) for unit test speed
+    auto enc = encrypt_folio_bytes(plain.value().data(), plain.value().size(), "correct-horse-battery", 1024, 1);
+    check(enc.ok(), "encrypt_folio_bytes succeeds");
+
+    auto dec = decrypt_folio_bytes(enc.value().data(), enc.value().size(), "correct-horse-battery");
+    check(dec.ok() && dec.value() == plain.value(), "decrypt_folio_bytes exact roundtrip");
+
+    auto wrong = decrypt_folio_bytes(enc.value().data(), enc.value().size(), "wrong-passphrase");
+    check(!wrong.ok() && wrong.error().code == "ENC_AUTH", "wrong passphrase rejected");
+
+    auto tampered = enc.value();
+    tampered.back() ^= 0xFF;
+    auto treq = decrypt_folio_bytes(tampered.data(), tampered.size(), "correct-horse-battery");
+    check(!treq.ok() && treq.error().code == "ENC_AUTH", "tampered ciphertext rejected by Poly1305 MAC");
+}
+
+void test_forms_and_formulas() {
+    FormSchema fs;
+    fs.fields = {
+        FormField{"qty", "number", 1, {20, 50, 30, 8}, true, 1.0, 1000.0, std::nullopt, {}, std::nullopt},
+        FormField{"unit_price", "number", 1, {60, 50, 30, 8}, true, 0.0, std::nullopt, std::nullopt, {}, std::nullopt},
+        FormField{"tax_rate", "number", 1, {100, 50, 20, 8}, false, 0.0, 1.0, std::nullopt, {}, std::nullopt},
+        FormField{"total", "number", 1, {130, 50, 40, 8}, false, std::nullopt, std::nullopt, std::nullopt, {},
+                  "ROUND(qty * unit_price * (1 + tax_rate), 2)"},
+        FormField{"discount", "number", 1, {130, 62, 40, 8}, false, std::nullopt, std::nullopt, std::nullopt, {},
+                  "IF(total >= 100, ROUND(total * 0.1, 2), 0)"}
+    };
+
+    std::map<std::string, double> computed;
+    auto rep = validate_form_values(fs, {{"qty", "3"}, {"unit_price", "49.99"}, {"tax_rate", "0.10"}}, &computed);
+    check(rep.valid(), "valid form values pass validation");
+    check(std::fabs(computed["total"] - 164.97) < 1e-6, "formula ROUND(qty * unit_price * (1+tax), 2) == 164.97");
+    check(std::fabs(computed["discount"] - 16.50) < 1e-6, "formula IF(total >= 100, ...) == 16.50");
+
+    // Round-trip forms.json inside a real .folio archive
+    auto doc = Document::create_demo();
+    doc.forms = fs;
+    auto bytes = doc.save_bytes();
+    check(bytes.ok(), "save .folio with forms.json");
+    auto loaded = Document::load_bytes(bytes.value().data(), bytes.value().size());
+    check(loaded.ok() && loaded.value().forms.has_value() && loaded.value().forms->fields.size() == 5,
+          "forms.json roundtrips inside .folio archive");
+}
+
+void test_nfc_and_binary_asset_guards() {
+    // NFC parity: semantic has precomposed 'é' (\xC3\xA9), visual has decomposed 'e' + U+0301 (\x65\xCC\x81)
+    auto doc = Document::create_demo();
+    doc.semantic.children[1].text = "Caf\xC3\xA9";
+    doc.pages[0].ops[11].text_arg = "Cafe\xCC\x81";
+    check(doc.validate().valid(), "Unicode NFC normalization passes cross-OS parity check");
+
+    // Reject OpenType font containing forbidden 'SVG ' table
+    std::vector<uint8_t> svg_font(32, 0);
+    svg_font[0] = 'O'; svg_font[1] = 'T'; svg_font[2] = 'T'; svg_font[3] = 'O';
+    svg_font[5] = 1;  // numTables = 1
+    svg_font[12] = 'S'; svg_font[13] = 'V'; svg_font[14] = 'G'; svg_font[15] = ' ';
+    auto doc2 = Document::create_demo();
+    doc2.add_asset("otf", svg_font);
+    auto r2 = doc2.validate();
+    check(!r2.valid() && has_issue_code(r2, "ASSET_FONT_SVG"), "rejects OpenType font with embedded SVG table");
+}
+
 }  // namespace
 
 int main() {
@@ -266,6 +334,9 @@ int main() {
     test_ed25519_signing_and_multi_sign();
     test_markdown_compiler();
     test_rasterizer_and_pwg();
+    test_encryption_envelope();
+    test_forms_and_formulas();
+    test_nfc_and_binary_asset_guards();
 
     std::cout << "All " << g_passed << " Folio v1.0 conformance checks PASSED!\n";
     return 0;

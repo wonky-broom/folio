@@ -77,10 +77,56 @@ Result<std::vector<std::string>> tokenize_fpg_line(std::string_view line) {
 
 }  // namespace
 
+namespace {
+
+// Compose common NFD Latin base + combining diacritic pairs into Unicode NFC
+// (e.g. 'e' + U+0301 -> U+00E9 'é') for cross-platform parity comparison.
+std::string compose_nfc_common(std::string_view s) {
+    struct Pair { char base; uint16_t comb; uint16_t nfc; };
+    static constexpr Pair kMap[] = {
+        {'A', 0x0300, 0x00C0}, {'A', 0x0301, 0x00C1}, {'A', 0x0302, 0x00C2}, {'A', 0x0303, 0x00C3}, {'A', 0x0308, 0x00C4},
+        {'C', 0x0327, 0x00C7}, {'E', 0x0300, 0x00C8}, {'E', 0x0301, 0x00C9}, {'E', 0x0302, 0x00CA}, {'E', 0x0308, 0x00CB},
+        {'I', 0x0300, 0x00CC}, {'I', 0x0301, 0x00CD}, {'I', 0x0302, 0x00CE}, {'I', 0x0308, 0x00CF}, {'N', 0x0303, 0x00D1},
+        {'O', 0x0300, 0x00D2}, {'O', 0x0301, 0x00D3}, {'O', 0x0302, 0x00D4}, {'O', 0x0303, 0x00D5}, {'O', 0x0308, 0x00D6},
+        {'U', 0x0300, 0x00D9}, {'U', 0x0301, 0x00DA}, {'U', 0x0302, 0x00DB}, {'U', 0x0308, 0x00DC},
+        {'a', 0x0300, 0x00E0}, {'a', 0x0301, 0x00E1}, {'a', 0x0302, 0x00E2}, {'a', 0x0303, 0x00E3}, {'a', 0x0308, 0x00E4},
+        {'c', 0x0327, 0x00E7}, {'e', 0x0300, 0x00E8}, {'e', 0x0301, 0x00E9}, {'e', 0x0302, 0x00EA}, {'e', 0x0308, 0x00EB},
+        {'i', 0x0300, 0x00EC}, {'i', 0x0301, 0x00ED}, {'i', 0x0302, 0x00EE}, {'i', 0x0308, 0x00EF}, {'n', 0x0303, 0x00F1},
+        {'o', 0x0300, 0x00F2}, {'o', 0x0301, 0x00F3}, {'o', 0x0302, 0x00F4}, {'o', 0x0303, 0x00F5}, {'o', 0x0308, 0x00F6},
+        {'u', 0x0300, 0x00F9}, {'u', 0x0301, 0x00FA}, {'u', 0x0302, 0x00FB}, {'u', 0x0308, 0x00FC}, {'y', 0x0308, 0x00FF}
+    };
+    std::string out;
+    out.reserve(s.size());
+    size_t i = 0;
+    while (i < s.size()) {
+        if (i + 2 < s.size() && static_cast<unsigned char>(s[i]) < 0x80 &&
+            (static_cast<unsigned char>(s[i + 1]) == 0xCC || static_cast<unsigned char>(s[i + 1]) == 0xCD)) {
+            uint16_t comb = uint16_t(((static_cast<unsigned char>(s[i + 1]) & 0x1F) << 6) |
+                                     (static_cast<unsigned char>(s[i + 2]) & 0x3F));
+            bool matched = false;
+            for (const auto& m : kMap) {
+                if (m.base == s[i] && m.comb == comb) {
+                    out.push_back(static_cast<char>(0xC0 | ((m.nfc >> 6) & 0x1F)));
+                    out.push_back(static_cast<char>(0x80 | (m.nfc & 0x3F)));
+                    i += 3;
+                    matched = true;
+                    break;
+                }
+            }
+            if (matched) continue;
+        }
+        out.push_back(s[i++]);
+    }
+    return out;
+}
+
+}  // namespace
+
 std::string normalize_whitespace(std::string_view s) {
+    std::string nfc = compose_nfc_common(s);
     std::string out;
     bool in_ws = false;
-    for (unsigned char c : s) {
+    for (unsigned char c : nfc) {
         if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
             if (!out.empty()) in_ws = true;
         } else {

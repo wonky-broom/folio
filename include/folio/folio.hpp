@@ -1,6 +1,7 @@
 #pragma once
 
 #include "folio/crypto.hpp"
+#include "folio/forms.hpp"
 #include "folio/fpg.hpp"
 #include "folio/json.hpp"
 #include "folio/sha256.hpp"
@@ -29,6 +30,7 @@ public:
     Manifest manifest;
     SemanticNode semantic;
     SpatialIndex index;
+    std::optional<FormSchema> forms;
     std::vector<FpgPage> pages;                                    // 1:1 with manifest.pages
     std::map<std::string, std::vector<uint8_t>> assets;            // "assets/sha256/<hex>.<ext>" -> bytes
     std::map<std::string, std::vector<uint8_t>> data_files;        // "data/<name>" -> bytes

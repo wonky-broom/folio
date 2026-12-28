@@ -63,6 +63,8 @@ struct RenderState {
     ColorRGBA stroke{0, 0, 0, 1};
     double alpha = 1.0;
     double lw_mm = 0.35;
+    std::string cap = "butt";
+    std::vector<double> dash_mm;
     std::string font_id;
     double font_size_mm = 3.8;
     ClipRect clip;
@@ -209,6 +211,7 @@ void fill_subpaths(ImageBuffer& img,
 void stroke_segment(ImageBuffer& img,
                     Vec2 p0, Vec2 p1,
                     double width_px,
+                    const std::string& cap,
                     const ClipRect& clip,
                     const ColorRGBA& col,
                     double global_alpha) {
@@ -217,17 +220,69 @@ void stroke_segment(ImageBuffer& img,
     double len = std::hypot(dx, dy);
     if (len < 1e-6) return;
     double half = std::max(0.5, width_px * 0.5);
-    double nx = -dy / len * half;
-    double ny = dx / len * half;
+    double ux = dx / len, uy = dy / len;
+    double nx = -uy * half, ny = ux * half;
+    Vec2 a = p0, b = p1;
+    if (cap == "square") {
+        a.x -= ux * half; a.y -= uy * half;
+        b.x += ux * half; b.y += uy * half;
+    }
     Subpath quad;
     quad.closed = true;
     quad.pts = {
-        {p0.x + nx, p0.y + ny},
-        {p1.x + nx, p1.y + ny},
-        {p1.x - nx, p1.y - ny},
-        {p0.x - nx, p0.y - ny}
+        {a.x + nx, a.y + ny},
+        {b.x + nx, b.y + ny},
+        {b.x - nx, b.y - ny},
+        {a.x - nx, a.y - ny}
     };
     fill_subpaths(img, {quad}, clip, col, global_alpha, false);
+    if (cap == "round" && half >= 1.0) {
+        auto draw_cap = [&](Vec2 c) {
+            Subpath circ;
+            circ.closed = true;
+            for (int k = 0; k < 12; ++k) {
+                double ang = (2.0 * 3.14159265358979323846 * k) / 12.0;
+                circ.pts.push_back({c.x + std::cos(ang) * half, c.y + std::sin(ang) * half});
+            }
+            fill_subpaths(img, {circ}, clip, col, global_alpha, false);
+        };
+        draw_cap(p0);
+        draw_cap(p1);
+    }
+}
+
+void stroke_dashed_segment(ImageBuffer& img,
+                           Vec2 p0, Vec2 p1,
+                           double width_px,
+                           const std::string& cap,
+                           const std::vector<double>& dash_px,
+                           const ClipRect& clip,
+                           const ColorRGBA& col,
+                           double global_alpha) {
+    if (dash_px.empty()) {
+        stroke_segment(img, p0, p1, width_px, cap, clip, col, global_alpha);
+        return;
+    }
+    double dx = p1.x - p0.x, dy = p1.y - p0.y;
+    double total = std::hypot(dx, dy);
+    if (total < 1e-6) return;
+    double ux = dx / total, uy = dy / total;
+    double dist = 0.0;
+    size_t idx = 0;
+    bool draw = true;
+    while (dist < total) {
+        double seg = std::max(0.5, dash_px[idx % dash_px.size()]);
+        double next = std::min(total, dist + seg);
+        if (draw) {
+            stroke_segment(img,
+                           {p0.x + ux * dist, p0.y + uy * dist},
+                           {p0.x + ux * next, p0.y + uy * next},
+                           width_px, cap, clip, col, global_alpha);
+        }
+        dist = next;
+        draw = !draw;
+        ++idx;
+    }
 }
 
 void draw_image_bilinear(ImageBuffer& img,
@@ -423,6 +478,12 @@ Result<ImageBuffer> render_page(const Document& doc, size_t page_index, double d
             case FpgOpKind::LineWidth:
                 st.lw_mm = op.nums[0];
                 break;
+            case FpgOpKind::LineCap:
+                st.cap = op.str_arg;
+                break;
+            case FpgOpKind::Dash:
+                st.dash_mm = op.nums;
+                break;
             case FpgOpKind::BeginPath:
                 path.clear();
                 break;
@@ -474,13 +535,16 @@ Result<ImageBuffer> render_page(const Document& doc, size_t page_index, double d
                 path.clear();
                 break;
             case FpgOpKind::DoStroke: {
-                double lw_px = st.lw_mm * st.mtx.scale_avg();
+                double sc = st.mtx.scale_avg();
+                double lw_px = st.lw_mm * sc;
+                std::vector<double> dash_px;
+                for (double d : st.dash_mm) dash_px.push_back(d * sc);
                 for (const auto& sp : path) {
                     for (size_t i = 1; i < sp.pts.size(); ++i) {
-                        stroke_segment(img, sp.pts[i - 1], sp.pts[i], lw_px, st.clip, st.stroke, st.alpha);
+                        stroke_dashed_segment(img, sp.pts[i - 1], sp.pts[i], lw_px, st.cap, dash_px, st.clip, st.stroke, st.alpha);
                     }
                     if (sp.closed && sp.pts.size() >= 2) {
-                        stroke_segment(img, sp.pts.back(), sp.pts.front(), lw_px, st.clip, st.stroke, st.alpha);
+                        stroke_dashed_segment(img, sp.pts.back(), sp.pts.front(), lw_px, st.cap, dash_px, st.clip, st.stroke, st.alpha);
                     }
                 }
                 path.clear();

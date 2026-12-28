@@ -2,11 +2,12 @@ CC       := gcc
 CXX      := g++
 AR       := ar
 CFLAGS   := -std=c11 -O2 -Wall -Wextra -Ithird_party/monocypher
-CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Wpedantic -Iinclude -Ithird_party/monocypher -Ithird_party/stb
+CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Wpedantic -MMD -MP -Iinclude -Ithird_party/monocypher -Ithird_party/stb
 
 BUILD_DIR := build
-LIB_SRCS  := src/sha256.cpp src/json.cpp src/zip.cpp src/fpg.cpp src/crypto.cpp src/folio.cpp src/markdown.cpp src/render.cpp
+LIB_SRCS  := src/sha256.cpp src/json.cpp src/zip.cpp src/fpg.cpp src/crypto.cpp src/forms.cpp src/folio.cpp src/markdown.cpp src/render.cpp
 LIB_OBJS  := $(patsubst src/%.cpp,$(BUILD_DIR)/%.o,$(LIB_SRCS))
+DEPS      := $(LIB_OBJS:.o=.d)
 MONO_OBJS := $(BUILD_DIR)/monocypher.o $(BUILD_DIR)/monocypher-ed25519.o
 
 LIB       := $(BUILD_DIR)/libfolio.a
@@ -43,3 +44,5 @@ test: $(TEST_BIN)
 
 clean:
 	rm -rf $(BUILD_DIR)
+
+-include $(DEPS)

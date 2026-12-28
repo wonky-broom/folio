@@ -84,4 +84,25 @@ struct SignatureRecord {
     std::string to_canonical_json() const;
 };
 
+// Optional Confidentiality Wrapper (.folio.enc — Spec Section 11.3)
+// Argon2id KDF + XChaCha20-Poly1305 AEAD via audited Monocypher 4.0.2.
+// Envelope format: "FOLIOENC"(8) | ver=1(1) | nb_blocks(4 LE) | nb_passes(4 LE) | salt(16) | nonce(24) | mac(16) | ciphertext
+Result<std::vector<uint8_t>> encrypt_folio_bytes(const uint8_t* plain,
+                                                 size_t len,
+                                                 std::string_view passphrase,
+                                                 uint32_t argon2_kib = 65536,
+                                                 uint32_t argon2_passes = 3);
+Result<std::vector<uint8_t>> decrypt_folio_bytes(const uint8_t* enc,
+                                                 size_t len,
+                                                 std::string_view passphrase);
+
+Status encrypt_folio_file(const std::string& in_path,
+                          const std::string& out_path,
+                          std::string_view passphrase,
+                          uint32_t argon2_kib = 65536,
+                          uint32_t argon2_passes = 3);
+Status decrypt_folio_file(const std::string& in_path,
+                          const std::string& out_path,
+                          std::string_view passphrase);
+
 }  // namespace folio

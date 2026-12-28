@@ -20,18 +20,20 @@ Read the full v1.0 draft specification in [SPEC.md](./SPEC.md).
 make all test
 ```
 This builds:
-- `build/libfolio.a` — Static C++20 library (SHA-256, RFC 8259/8785 JCS JSON, RFC 1951 DEFLATE/INFLATE, ISO/IEC 21320-1 strict ZIP, `.fpg` v1.0 parser/serializer/auditor, pluggable `Signer`/`Verifier` with vendored Cure53-audited **Monocypher 4.0.2** RFC 8032 Ed25519, Markdown → `.folio` compiler, 2D software rasterizer with real embedded TrueType/PNG/JPEG rendering + PWG 5102.4 print rasterizer, and Folio v1.0 validator)
-- `build/folio` — Reference CLI (`demo`, `build`, `keygen`, `sign`, `validate`, `inspect`, `text`, `md`, `render`, `raster`)
-- `build/test_folio` — Conformance & security test suite
+- `build/libfolio.a` — Complete Folio v1.0 static C++20 library (SHA-256, RFC 8259/8785 JCS JSON, RFC 1951 DEFLATE/INFLATE, ISO/IEC 21320-1 strict ZIP, `.fpg` v1.0 parser/serializer/auditor, pluggable `Signer`/`Verifier` with vendored Cure53-audited **Monocypher 4.0.2** RFC 8032 Ed25519 + Argon2id/XChaCha20-Poly1305 `.folio.enc` wrapper, declarative `forms.json` + pure formula evaluator, Markdown → `.folio` compiler, 2D software rasterizer + PWG 5102.4 print rasterizer, and full Folio v1.0 validator)
+- `build/folio` — Reference CLI (`demo`, `build`, `keygen`, `sign`, `encrypt`, `decrypt`, `validate`, `inspect`, `text`, `md`, `render`, `raster`)
+- `build/test_folio` — Conformance & security test suite (59 checks)
 
 ### CLI Examples
 ```bash
 ./build/folio build SPEC.md spec.folio "Folio Working Group"
 ./build/folio keygen author.sk author.pk
 ./build/folio sign spec.folio author.sk "Jane Doe <jane@example.com>" spec-signed.folio
-./build/folio validate spec-signed.folio
-./build/folio render spec-signed.folio out/page 150
-./build/folio raster spec-signed.folio out/print.pwg 300
+./build/folio encrypt spec-signed.folio spec-signed.folio.enc "my-secret-passphrase"
+./build/folio decrypt spec-signed.folio.enc spec-out.folio "my-secret-passphrase"
+./build/folio validate spec-out.folio
+./build/folio render spec-out.folio out/page 150
+./build/folio raster spec-out.folio out/print.pwg 300
 ```
 
 ## License

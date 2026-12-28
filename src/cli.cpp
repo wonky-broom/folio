@@ -24,7 +24,9 @@ void print_usage() {
         << "  folio keygen <secret.key> <public.key>           Generate an audited Ed25519 signing keypair\n"
         << "  folio sign <in.folio> <secret.key> <signer> <out.folio>  Attach an Ed25519 signature\n"
         << "  folio render <file.folio> <out_prefix> [dpi]     Rasterize pages to <out_prefix>-0001.png (default 150 DPI)\n"
-        << "  folio raster <file.folio> <out.pwg> [dpi]        Export PWG 5102.4 Raster for IPP printing (default 300 DPI)\n";
+        << "  folio raster <file.folio> <out.pwg> [dpi]        Export PWG 5102.4 Raster for IPP printing (default 300 DPI)\n"
+        << "  folio encrypt <in.folio> <out.folio.enc> <pass>  Wrap .folio in Argon2id + XChaCha20-Poly1305 envelope\n"
+        << "  folio decrypt <in.folio.enc> <out.folio> <pass>  Decrypt a .folio.enc envelope\n";
 }
 
 std::string now_utc_iso() {
@@ -210,6 +212,26 @@ int main(int argc, char** argv) {
         }
         std::cout << "Exported PWG Raster " << argv[3] << " (" << res.value().pages.size()
                   << " page(s) at " << dpi << " DPI)\n";
+        return 0;
+    }
+
+    if (cmd == "encrypt" && argc >= 5) {
+        auto st = folio::encrypt_folio_file(argv[2], argv[3], argv[4]);
+        if (!st) {
+            std::cerr << "Error [" << st.error().code << "]: " << st.error().message << "\n";
+            return 1;
+        }
+        std::cout << "Encrypted " << argv[2] << " -> " << argv[3] << " (Argon2id + XChaCha20-Poly1305)\n";
+        return 0;
+    }
+
+    if (cmd == "decrypt" && argc >= 5) {
+        auto st = folio::decrypt_folio_file(argv[2], argv[3], argv[4]);
+        if (!st) {
+            std::cerr << "Error [" << st.error().code << "]: " << st.error().message << "\n";
+            return 1;
+        }
+        std::cout << "Decrypted " << argv[2] << " -> " << argv[3] << "\n";
         return 0;
     }
 

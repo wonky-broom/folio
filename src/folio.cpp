@@ -1,6 +1,7 @@
 #include "folio/folio.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <set>
 #include <sstream>
 
@@ -19,6 +20,60 @@ bool is_allowed_node_type(std::string_view t) {
 
 bool is_allowed_asset_ext(std::string_view ext) {
     return ext == "otf" || ext == "ttf" || ext == "png" || ext == "jpg" || ext == "icc";
+}
+
+// Deep binary header validation for Spec Section 9 (Assets & Media Allowlist)
+void validate_asset_binary(const std::string& path,
+                           std::string_view ext,
+                           const std::vector<uint8_t>& bytes,
+                           ValidationReport& report) {
+    if (ext == "png") {
+        static constexpr uint8_t kPngSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+        if (bytes.size() < 8 || std::memcmp(bytes.data(), kPngSig, 8) != 0) {
+            report.add_error("ASSET_PNG", "Invalid PNG magic header: " + path);
+        }
+    } else if (ext == "jpg") {
+        if (bytes.size() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) {
+            report.add_error("ASSET_JPG", "Invalid JPEG SOI header: " + path);
+            return;
+        }
+        // Scan JPEG markers to reject arithmetic coding (0xC9-0xCB, 0xCD-0xCF) and CMYK (4 components)
+        size_t i = 2;
+        while (i + 3 < bytes.size()) {
+            if (bytes[i] != 0xFF) break;
+            while (i < bytes.size() && bytes[i] == 0xFF) ++i;
+            if (i >= bytes.size()) break;
+            uint8_t marker = bytes[i++];
+            if (marker == 0xD9 || marker == 0xDA) break;  // EOI or SOS
+            if (marker >= 0xD0 && marker <= 0xD7) continue;
+            if (i + 2 > bytes.size()) break;
+            uint16_t seg_len = (uint16_t(bytes[i]) << 8) | bytes[i + 1];
+            if (seg_len < 2 || i + seg_len > bytes.size()) break;
+            if ((marker >= 0xC9 && marker <= 0xCB) || (marker >= 0xCD && marker <= 0xCF)) {
+                report.add_error("ASSET_JPG_ARITH", "Arithmetic-coded JPEG is forbidden: " + path);
+            }
+            if ((marker == 0xC0 || marker == 0xC2) && seg_len >= 8) {
+                uint8_t num_comp = bytes[i + 7];
+                if (num_comp != 1 && num_comp != 3) {
+                    report.add_error("ASSET_JPG_CMYK", "Only 1- or 3-component RGB/Grayscale JPEG allowed: " + path);
+                }
+            }
+            i += seg_len;
+        }
+    } else if (ext == "otf" || ext == "ttf") {
+        // Check OpenType/TrueType sfnt table directory for forbidden 'SVG ' table
+        if (bytes.size() >= 12) {
+            uint16_t num_tables = (uint16_t(bytes[4]) << 8) | bytes[5];
+            for (uint16_t t = 0; t < num_tables; ++t) {
+                size_t off = 12 + size_t(t) * 16;
+                if (off + 4 > bytes.size()) break;
+                if (std::memcmp(bytes.data() + off, "SVG ", 4) == 0) {
+                    report.add_error("ASSET_FONT_SVG", "Embedded SVG table in OpenType font is forbidden: " + path);
+                    break;
+                }
+            }
+        }
+    }
 }
 
 JsonValue manifest_to_json(const Manifest& m) {
@@ -351,6 +406,14 @@ Result<Document> Document::load_bytes(const uint8_t* data, size_t len, const Zip
     doc.semantic = std::move(s_res.value());
     doc.index = std::move(i_res.value());
 
+    if (zip.has_entry("forms.json")) {
+        auto fj = read_json("forms.json");
+        if (!fj) return Result<Document>::failure(fj.error().code, fj.error().message);
+        auto f_res = FormSchema::from_json(fj.value());
+        if (!f_res) return Result<Document>::failure(f_res.error().code, f_res.error().message);
+        doc.forms = std::move(f_res.value());
+    }
+
     for (const auto& pd : doc.manifest.pages) {
         const auto* pe = zip.get_entry(pd.path);
         if (!pe) {
@@ -415,6 +478,9 @@ Result<std::vector<uint8_t>> Document::save_bytes() {
     zip.set_entry("manifest.json", manifest_to_json(manifest).dump_canonical(), true);
     zip.set_entry("semantic.json", semantic_to_json(semantic).dump_canonical(), true);
     zip.set_entry("index.json", index_to_json(index).dump_canonical(), true);
+    if (forms) {
+        zip.set_entry("forms.json", forms->to_json().dump_canonical(), true);
+    }
 
     for (size_t i = 0; i < pages.size(); ++i) {
         zip.set_entry(manifest.pages[i].path, pages[i].serialize(), true);
@@ -603,6 +669,7 @@ ValidationReport Document::validate() const {
         if (actual_hex != expected_hex) {
             report.add_error("ASSET_HASH", "SHA-256 mismatch for asset: " + path);
         }
+        validate_asset_binary(path, ext, bytes, report);
     }
 
     // Audit every .fpg page and accumulate visible text per node
