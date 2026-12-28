@@ -54,6 +54,20 @@ void folio_builder_add_node(FolioBuilder* b,
                             const char* text,
                             const char* alt);
 
+void folio_builder_add_math_node(FolioBuilder* b,
+                                 const char* id,
+                                 const char* latex,
+                                 int display,
+                                 const char* alt);
+
+// Typeset a LaTeX math expression into vector + glyph opcodes bound to node_id.
+// Returns the laid-out width in mm.
+double folio_page_math(FolioBuilder* b, int page_idx,
+                       const char* node_id, const char* font_id,
+                       double size_mm, double x, double baseline_y,
+                       double r, double g, double bl, double a,
+                       const char* latex, int display);
+
 void folio_builder_add_index(FolioBuilder* b,
                              const char* node_id,
                              int page_1idx,

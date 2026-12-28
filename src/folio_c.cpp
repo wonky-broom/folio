@@ -1,6 +1,7 @@
 #include "folio/folio_c.h"
 #include "folio/folio.hpp"
 #include "folio/markdown.hpp"
+#include "folio/math.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -178,6 +179,34 @@ void folio_builder_add_node(FolioBuilder* b,
     if (text && text[0]) n.text = text;
     if (alt && alt[0]) n.alt = alt;
     b->doc.semantic.children.push_back(std::move(n));
+}
+
+void folio_builder_add_math_node(FolioBuilder* b,
+                                 const char* id,
+                                 const char* latex,
+                                 int display,
+                                 const char* alt) {
+    if (!b || !id || !latex || !latex[0]) return;
+    folio::SemanticNode n;
+    n.id = id;
+    n.type = "math";
+    n.latex = latex;
+    n.display = (display != 0);
+    if (alt && alt[0]) n.alt = alt;
+    b->doc.semantic.children.push_back(std::move(n));
+}
+
+double folio_page_math(FolioBuilder* b, int page_idx,
+                       const char* node_id, const char* font_id,
+                       double size_mm, double x, double baseline_y,
+                       double r, double g, double bl, double a,
+                       const char* latex, int display) {
+    if (!valid_page(b, page_idx) || !font_id || !latex || !latex[0]) return 0.0;
+    auto m = folio::render_latex_math(b->doc, size_t(page_idx),
+                                      node_id ? node_id : "",
+                                      font_id, size_mm, x, baseline_y,
+                                      r, g, bl, a, latex, display != 0);
+    return m.width_mm;
 }
 
 void folio_builder_add_index(FolioBuilder* b,

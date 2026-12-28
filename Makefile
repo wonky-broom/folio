@@ -5,7 +5,7 @@ CFLAGS   := -std=c11 -O2 -Wall -Wextra -Ithird_party/monocypher
 CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Wpedantic -MMD -MP -Iinclude -Ithird_party/monocypher -Ithird_party/stb
 
 BUILD_DIR := build
-LIB_SRCS  := src/sha256.cpp src/json.cpp src/zip.cpp src/fpg.cpp src/crypto.cpp src/forms.cpp src/ttf_subset.cpp src/folio.cpp src/folio_c.cpp src/markdown.cpp src/render.cpp
+LIB_SRCS  := src/sha256.cpp src/json.cpp src/zip.cpp src/fpg.cpp src/crypto.cpp src/forms.cpp src/ttf_subset.cpp src/math.cpp src/folio.cpp src/folio_c.cpp src/markdown.cpp src/render.cpp
 LIB_OBJS  := $(patsubst src/%.cpp,$(BUILD_DIR)/%.o,$(LIB_SRCS))
 DEPS      := $(LIB_OBJS:.o=.d)
 MONO_OBJS := $(BUILD_DIR)/monocypher.o $(BUILD_DIR)/monocypher-ed25519.o
