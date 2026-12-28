@@ -18,6 +18,7 @@ enum class MathKind { Row, Text, Frac, Sqrt, Script, BigOp, Space };
 struct MathNode {
     MathKind kind = MathKind::Row;
     std::string text;
+    bool is_oint = false;
     double space_em = 0.0;
     std::vector<std::unique_ptr<MathNode>> children;
     std::unique_ptr<MathNode> num, den;       // Frac
@@ -178,7 +179,7 @@ private:
                 auto bo = std::make_unique<MathNode>();
                 bo->kind = MathKind::BigOp;
                 if (cmd == "int") bo->text = "\xE2\x88\xAB";        // ∫
-                else if (cmd == "oint") bo->text = "\xE2\x88\xAE";  // ∮
+                else if (cmd == "oint") { bo->text = "\xE2\x88\xAB"; bo->is_oint = true; }  // ∫ + vector contour loop
                 else if (cmd == "sum") bo->text = "\xE2\x88\x91";   // ∑
                 else bo->text = "\xE2\x88\x8F";                     // ∏
                 return bo;
@@ -289,11 +290,11 @@ void measure_node(MathNode* n, double size_mm, bool display, const MathMeasurer&
             break;
         }
         case MathKind::Frac: {
-            double sub_sz = std::max(0.8, size_mm * (display ? 0.88 : 0.75));
+            double sub_sz = std::max(0.8, size_mm * (display ? 0.78 : 0.72));
             measure_node(n->num.get(), sub_sz, false, m);
             measure_node(n->den.get(), sub_sz, false, m);
             double axis = size_mm * 0.28;
-            double gap = size_mm * 0.16;
+            double gap = size_mm * 0.14;
             n->w = std::max(n->num->w, n->den->w) + size_mm * 0.35;
             n->asc = axis + gap + n->num->asc + n->num->desc;
             n->desc = std::max(size_mm * 0.25, gap + n->den->asc + n->den->desc - axis);
@@ -379,9 +380,9 @@ void emit_node(std::vector<FpgOp>& ops,
             break;
         }
         case MathKind::Frac: {
-            double sub_sz = std::max(0.8, size_mm * (display ? 0.88 : 0.75));
+            double sub_sz = std::max(0.8, size_mm * (display ? 0.78 : 0.72));
             double axis_y = baseline_y - size_mm * 0.28;
-            double gap = size_mm * 0.16;
+            double gap = size_mm * 0.14;
             double pad = size_mm * 0.175;
             double bar_w = n->w - size_mm * 0.12;
             // Fraction bar
@@ -438,6 +439,23 @@ void emit_node(std::vector<FpgOp>& ops,
             ops.push_back(FpgOp{FpgOpKind::Font, 0, font_id, "", {op_sz}, {}});
             ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {r, g, b, a}, {}});
             ops.push_back(FpgOp{FpgOpKind::Text, 0, "", n->text, {x, op_y}, {}});
+            if (n->is_oint) {
+                // Draw clean vector contour circle centered on the integral stem
+                double cx = x + op_w * 0.48;
+                double cy = baseline_y - op_sz * 0.16;
+                double rad = op_sz * 0.22;
+                double kr = 0.5522847498 * rad;
+                ops.push_back(FpgOp{FpgOpKind::Stroke, 0, "", "", {r, g, b, a}, {}});
+                ops.push_back(FpgOp{FpgOpKind::LineWidth, 0, "", "", {std::max(0.18, size_mm * 0.05)}, {}});
+                ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
+                ops.push_back(FpgOp{FpgOpKind::MoveTo, 0, "", "", {cx + rad, cy}, {}});
+                ops.push_back(FpgOp{FpgOpKind::CurveTo, 0, "", "", {cx + rad, cy + kr, cx + kr, cy + rad, cx, cy + rad}, {}});
+                ops.push_back(FpgOp{FpgOpKind::CurveTo, 0, "", "", {cx - kr, cy + rad, cx - rad, cy + kr, cx - rad, cy}, {}});
+                ops.push_back(FpgOp{FpgOpKind::CurveTo, 0, "", "", {cx - rad, cy - kr, cx - kr, cy - rad, cx, cy - rad}, {}});
+                ops.push_back(FpgOp{FpgOpKind::CurveTo, 0, "", "", {cx + kr, cy - rad, cx + rad, cy - kr, cx + rad, cy}, {}});
+                ops.push_back(FpgOp{FpgOpKind::ClosePath, 0, "", "", {}, {}});
+                ops.push_back(FpgOp{FpgOpKind::DoStroke, 0, "", "", {}, {}});
+            }
             double lim_sz = std::max(0.8, size_mm * 0.65);
             double lx = x + op_w + size_mm * 0.06;
             if (n->sup) {
