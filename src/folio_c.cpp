@@ -3,6 +3,8 @@
 #include "folio/markdown.hpp"
 #include "folio/math.hpp"
 
+#include "stb_truetype.h"
+
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -207,6 +209,46 @@ double folio_page_math(FolioBuilder* b, int page_idx,
                                       font_id, size_mm, x, baseline_y,
                                       r, g, bl, a, latex, display != 0);
     return m.width_mm;
+}
+
+double folio_measure_text_mm(FolioBuilder* b, const char* font_id,
+                             double size_mm, const char* utf8_text) {
+    if (!b || !font_id || !utf8_text || !utf8_text[0]) return 0.0;
+    std::string_view sv(utf8_text);
+    auto fit = b->doc.manifest.fonts.find(font_id);
+    if (fit == b->doc.manifest.fonts.end()) return double(sv.size()) * size_mm * 0.45;
+    auto ait = b->doc.assets.find(fit->second.asset);
+    if (ait == b->doc.assets.end() || ait->second.size() < 16) return double(sv.size()) * size_mm * 0.45;
+    stbtt_fontinfo fi{};
+    if (!stbtt_InitFont(&fi, ait->second.data(), 0)) return double(sv.size()) * size_mm * 0.45;
+    float scale = stbtt_ScaleForPixelHeight(&fi, static_cast<float>(size_mm));
+    double w = 0.0;
+    size_t pos = 0;
+    int prev_gid = 0;
+    while (pos < sv.size()) {
+        unsigned char c = static_cast<unsigned char>(sv[pos++]);
+        uint32_t cp = 0;
+        if (c < 0x80) cp = c;
+        else if ((c & 0xE0) == 0xC0 && pos < sv.size())
+            cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(sv[pos++]) & 0x3F);
+        else if ((c & 0xF0) == 0xE0 && pos + 1 < sv.size()) {
+            cp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(sv[pos]) & 0x3F) << 6) |
+                 (static_cast<unsigned char>(sv[pos + 1]) & 0x3F);
+            pos += 2;
+        } else if ((c & 0xF8) == 0xF0 && pos + 2 < sv.size()) {
+            cp = ((c & 0x07) << 18) | ((static_cast<unsigned char>(sv[pos]) & 0x3F) << 12) |
+                 ((static_cast<unsigned char>(sv[pos + 1]) & 0x3F) << 6) |
+                 (static_cast<unsigned char>(sv[pos + 2]) & 0x3F);
+            pos += 3;
+        } else cp = 0xFFFD;
+        int gid = stbtt_FindGlyphIndex(&fi, int(cp));
+        if (prev_gid != 0) w += double(stbtt_GetGlyphKernAdvance(&fi, prev_gid, gid)) * double(scale);
+        int adv = 0, lsb = 0;
+        stbtt_GetGlyphHMetrics(&fi, gid, &adv, &lsb);
+        w += double(adv) * double(scale);
+        prev_gid = gid;
+    }
+    return w;
 }
 
 void folio_builder_add_index(FolioBuilder* b,

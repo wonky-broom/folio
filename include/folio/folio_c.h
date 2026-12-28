@@ -68,6 +68,10 @@ double folio_page_math(FolioBuilder* b, int page_idx,
                        double r, double g, double bl, double a,
                        const char* latex, int display);
 
+// Measure exact UTF-8 text width in mm using an embedded font in the builder.
+double folio_measure_text_mm(FolioBuilder* b, const char* font_id,
+                             double size_mm, const char* utf8_text);
+
 void folio_builder_add_index(FolioBuilder* b,
                              const char* node_id,
                              int page_1idx,
