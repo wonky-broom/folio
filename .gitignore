@@ -1,0 +1,22 @@
+# Build artifacts
+build/
+out/
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Generated test documents & renders
+*.folio
+*.png
+*.ppm
+
+# OS / Editor
+.DS_Store
+*.swp

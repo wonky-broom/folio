@@ -1,0 +1,279 @@
+# The Folio Document Standard (`.folio`) — v1.0 Draft Specification
+
+**Status:** Draft 1.0  
+**Media Type:** `application/vnd.folio+zip`  
+**File Extension:** `.folio`  
+
+---
+
+## 1. Design Philosophy (The Five Laws)
+
+1. **Dual-Layer by Mandate:** Every visual mark on a page is bound either to a semantic node (`#node <id>`) in `semantic.json` or explicitly declared decorative (`#artifact <role>`).
+2. **Zero Executable Code:** No scripting (no JavaScript), no macros, no external network fetches, no shell/launch actions. Opening a `.folio` file MUST be as safe as decoding a PNG.
+3. **Archival by Default:** All fonts, images, and color profiles are embedded and content-addressed. Self-containment is not an optional profile—it is the base format.
+4. **Strict Parsing Only:** Every feature has one canonical encoding. Conformant readers MUST reject malformed archives, invalid JSON, unknown opcodes, or broken hashes rather than attempting permissive error recovery.
+5. **100-Year Inspectability:** Even without Folio software, any standard ZIP utility and UTF-8 text editor can recover the complete structured text, raw assets, and human-readable page layout.
+
+---
+
+## 2. Container: Strict Archival ZIP Profile
+
+A `.folio` file MUST be a valid ZIP archive conforming to the following strict profile:
+
+- **Entry #1 (`mimetype`):**
+  - MUST be the first entry in the archive.
+  - MUST be stored uncompressed (`STORE`, method `0`) with no extra fields.
+  - MUST contain the exact 26 ASCII bytes: `application/vnd.folio+zip` (no trailing newline).
+- **Paths & Structure:**
+  - All entry names MUST be valid UTF-8, relative, normalized, and use forward slashes (`/`).
+  - Entry names MUST NOT start with `/`, contain `..` segments, contain backslashes, or collide/duplicate.
+  - Symbolic links, empty directory-only entries, ZIP encryption, data descriptors with ambiguous lengths, and multi-disk/split archives are FORBIDDEN.
+- **Compression:**
+  - Only `STORE` (0) and `DEFLATE` (8) are permitted.
+  - Pre-compressed binary assets (`.png`, `.jpg`) SHOULD use `STORE`.
+- **Canonical Ordering:**
+  - All entries after `mimetype` MUST be sorted in ascending lexicographical UTF-8 byte order in the Central Directory.
+
+### Standard Archive Layout
+
+```text
+document.folio
+├── mimetype                     # "application/vnd.folio+zip" (uncompressed)
+├── manifest.json                # Document metadata, page sizes, font & color registry
+├── semantic.json                # Mandatory structured UTF-8 document tree
+├── pages/
+│   ├── 0001.fpg                 # Frozen visual display list for page 1 (1-indexed, zero-padded)
+│   ├── 0002.fpg                 # Frozen visual display list for page 2
+│   └── ...
+├── assets/
+│   └── sha256/
+│       ├── <64-hex>.otf         # Embedded OpenType font
+│       ├── <64-hex>.ttf         # Embedded TrueType font
+│       ├── <64-hex>.png         # Embedded PNG image
+│       ├── <64-hex>.jpg         # Embedded JPEG image
+│       └── <64-hex>.icc         # Optional ICC v2/v4 color profile
+├── data/                        # Optional machine-readable datasets (JSON/CSV)
+│   └── <name>.json
+├── forms.json                   # Optional declarative form schema
+├── integrity.json               # Canonical SHA-256 manifest of base document files
+├── signatures/                  # Optional detached cryptographic signatures
+│   └── <id>.sig.json
+└── overlays/                    # Optional, visually distinct annotations/comments
+    └── <id>.json
+```
+
+---
+
+## 3. Coordinate System & Units
+
+- **Origin:** Top-left `(0, 0)` of the page media box. `+X` extends right; `+Y` extends downward.
+- **Units:** PostScript points (`pt`), where `1 pt = 1/72 inch` (`1 mm = 2.83464567 pt`).
+  - A4: `595.28 × 841.89 pt`
+  - US Letter: `612.0 × 792.0 pt`
+- **Numeric Precision:** Finite IEEE-754 decimal numbers (no `NaN`, `Infinity`, or hex floats). Writers SHOULD format coordinates to at most 4 decimal places (`0.0001 pt` ≈ 35 nanometers).
+
+---
+
+## 4. `manifest.json`
+
+MUST be UTF-8 JSON serialized according to RFC 8785 (JSON Canonicalization Scheme, JCS).
+
+```json
+{
+  "authors": ["Jane Doe"],
+  "color_space": "srgb",
+  "created": "2026-12-28T11:00:00Z",
+  "folio": "1.0",
+  "fonts": {
+    "f_body": {
+      "asset": "assets/sha256/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.otf",
+      "family": "Inter",
+      "style": "normal",
+      "weight": 400
+    }
+  },
+  "id": "urn:uuid:3b241101-e2bb-4255-8caf-4136c566a962",
+  "lang": "en-AU",
+  "pages": [
+    {
+      "bleed": 0,
+      "height": 841.89,
+      "path": "pages/0001.fpg",
+      "width": 595.28
+    }
+  ],
+  "title": "Q4 Service Agreement"
+}
+```
+
+### Required Fields
+- `folio`: Version string, `"1.0"`.
+- `id`: Globally unique document identifier (e.g., `urn:uuid:...`).
+- `title`: UTF-8 string.
+- `lang`: BCP 47 language tag (e.g., `"en-AU"`).
+- `created`: ISO 8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
+- `color_space`: One of `"srgb"`, `"display-p3"`, or `"cmyk"`. If `"display-p3"` or `"cmyk"`, an optional `icc_profile` asset path MAY be provided.
+- `fonts`: Map of short font IDs (`[a-zA-Z0-9_-]+`) to embedded asset descriptors.
+- `pages`: Non-empty ordered array of page descriptors (`path`, `width`, `height`, optional `bleed`, optional `trim`).
+
+---
+
+## 5. `semantic.json`
+
+A single root node (`"type": "doc"`) representing the complete logical structure and reading order of the document. Viewers use this tree for copy-paste, search, screen readers, reflow/reader mode, and programmatic extraction.
+
+### Allowed Node Types
+| Category | Types |
+|---|---|
+| **Document / Grouping** | `doc`, `section`, `blockquote`, `footnote` |
+| **Headings & Text** | `h1`, `h2`, `h3`, `h4`, `h5`, `h6`, `p`, `code`, `span`, `link` |
+| **Lists** | `list` (`"ordered": true\|false`), `item` |
+| **Tables** | `table`, `tr`, `th`, `td` (optional `colspan`, `rowspan`) |
+| **Figures & Media** | `figure`, `caption` |
+
+### Node Properties
+- `id` (required): Unique string across the document (`[a-zA-Z0-9_-]+`).
+- `type` (required): One of the allowed node types above.
+- `text` (optional): Exact UTF-8 text content of a leaf node.
+- `children` (optional): Ordered array of child nodes.
+- `alt` (required on `figure` if no descriptive text): Accessible text description.
+- `href` (required on `link`): Target URI (`https://`, `mailto:`, or internal `#<node_id>`). Readers MUST NEVER auto-fetch external URIs.
+- `data_ref` (optional): Path to a machine-readable dataset under `data/` (e.g., `data/invoice.json` or `data/chart.csv`).
+- `lang` (optional): BCP 47 language override for multilingual spans.
+
+---
+
+## 6. Visual Page Streams (`pages/*.fpg`)
+
+Each page file is a UTF-8 text stream (`\n` line endings) containing one command per line.
+- Blank lines and lines starting with `//` are ignored.
+- Line 1 MUST be the header: `#folio-page 1.0`.
+- Tokens are separated by single ASCII spaces (`0x20`), except quoted strings (`"..."`), which use JSON string escaping (`\"`, `\\`, `\n`, `\t`, `\uXXXX`).
+- No macros, no variables, no control flow, no inline binary blobs.
+
+### 6.1 Semantic Binding Directives
+Every drawing operation (`do_fill`, `do_stroke`, `text`, `glyphs`, `img`) MUST occur inside an active binding:
+- `#node <id>` — Binds subsequent drawing commands to node `<id>` in `semantic.json`.
+- `#artifact <role>` — Marks subsequent drawing commands as decorative/non-semantic. Allowed roles: `header`, `footer`, `pagenum`, `bg`, `rule`, `watermark`.
+
+### 6.2 Graphics State & Transform
+- `save` — Push current graphics state (transform matrix, clip path, colors, line style, font, alpha). Max stack depth: 64.
+- `restore` — Pop graphics state. Stack MUST be balanced at end of page.
+- `mtx <a> <b> <c> <d> <e> <f>` — Post-multiply current 2D affine transform matrix.
+- `alpha <a:0..1>` — Set global opacity multiplier.
+
+### 6.3 Color & Stroke Style
+- `fill <r> <g> <b> <a>` — Set sRGB fill color (`0.0` to `1.0`).
+- `stroke <r> <g> <b> <a>` — Set sRGB stroke color (`0.0` to `1.0`).
+- `cmyk_fill <c> <m> <y> <k> <a>` — Set device/ICC CMYK fill color (`0.0` to `1.0`).
+- `cmyk_stroke <c> <m> <y> <k> <a>` — Set device/ICC CMYK stroke color (`0.0` to `1.0`).
+- `lw <width>` — Set stroke line width in points (default `1.0`).
+- `cap <butt|round|square>` — Set line cap (default `butt`).
+- `join <miter|round|bevel>` — Set line join (default `miter`).
+- `dash <on> <off> ...` — Set dash pattern in points (`dash` with no args resets to solid).
+
+### 6.4 Paths & Shapes
+- `begin` — Start a new empty path.
+- `M <x> <y>` — Move to `(x, y)`.
+- `L <x> <y>` — Line to `(x, y)`.
+- `C <x1> <y1> <x2> <y2> <x> <y>` — Cubic Bézier curve.
+- `Z` — Close current subpath.
+- `rect <x> <y> <w> <h>` — Append axis-aligned rectangle subpath.
+- `do_fill` — Fill current path (non-zero winding rule) and clear path.
+- `do_fill_eo` — Fill current path (even-odd rule) and clear path.
+- `do_stroke` — Stroke current path and clear path.
+- `clip` — Intersect current clip region with current path and clear path.
+
+### 6.5 Typography
+- `font <font_id> <size_pt>` — Select font from `manifest.json` at `size_pt` points.
+- `text <x> <y> "<utf8>"` — Render UTF-8 text at baseline origin `(x, y)` using standard font horizontal advances.
+- `glyphs <x> <y> <gid:dx,...> "<utf8>"` — Render pre-shaped OpenType glyph IDs with explicit horizontal advance deltas (`dx` in points) starting at `(x, y)`. The trailing `"<utf8>"` string MUST be the exact Unicode text represented by those glyphs.
+
+### 6.6 Raster Images
+- `img <asset_path> <x> <y> <w> <h>` — Draw embedded PNG or JPEG asset into rectangle `(x, y, w, h)`.
+
+---
+
+## 7. Semantic-Visual Parity Rule (Anti-Spoofing)
+
+To prevent attacks where a malicious document presents one value visually (to a human) and a different value semantically (to a parser, screen reader, or accounting system):
+
+1. For every `#node <id>` that has a `text` property in `semantic.json`, concatenating the UTF-8 strings from all `text` and `glyphs` commands bound to `#node <id>` across all pages (normalizing whitespace runs to single spaces) MUST equal the normalized `text` of that node in `semantic.json`.
+2. Any `#node` drawn purely as vector paths or raster images (e.g., scanned pages or charts) MUST be typed as `figure` with an `alt` description, or explicitly flagged `"visual_only": true`.
+3. Validators and viewers MUST report a **Parity Violation Warning** if visible text diverges from semantic text.
+
+---
+
+## 8. Assets & Media Allowlist
+
+All binary assets live under `assets/sha256/<64-lowercase-hex-sha256>.<ext>`.
+- The filename hash MUST match the actual SHA-256 digest of the file bytes.
+- Only these formats are permitted:
+  - **Fonts:** OpenType (`.otf`), TrueType (`.ttf`). Fonts MUST contain a valid Unicode `cmap` table and SHOULD be subsetted to used glyphs.
+  - **Images:** PNG (`.png`), JPEG (`.jpg`).
+  - **Color:** ICC v2/v4 profiles (`.icc`).
+
+---
+
+## 9. Forms & Overlays (Optional, Separated)
+
+### 9.1 `forms.json` (Declarative, Zero Scripting)
+Interactive fields are declared in `forms.json`, bound to page coordinates:
+- Allowed field types: `text`, `number`, `date`, `checkbox`, `choice`, `signature_box`.
+- Validation rules: `required`, `min`, `max`, `max_length`, `pattern` (RE2-safe linear-time regex), `options`.
+- Calculated fields MAY use a tiny, pure, non-Turing-complete expression grammar (`+`, `-`, `*`, `/`, `SUM(...)`, `ROUND(x, n)`, `IF(cond, a, b)`). No loops, no variables, no DOM, no network.
+
+### 9.2 `overlays/*.json` (Non-Mutating Annotations)
+Highlights, comments, ink notes, and review marks live in separate files under `overlays/`:
+- Overlays are excluded from the base `integrity.json` hash so reviewers can annotate a signed document without breaking the author's signature.
+- Viewers MUST visually distinguish overlay content from the signed base document and allow toggling overlays off with one click.
+
+---
+
+## 10. Cryptographic Integrity, Signatures & Encryption
+
+### 10.1 `integrity.json`
+MUST contain the SHA-256 hex digest of every entry in the archive **except** `integrity.json`, `signatures/*`, and `overlays/*`, serialized in canonical JSON (RFC 8785):
+
+```json
+{
+  "alg": "sha256",
+  "files": {
+    "assets/sha256/9f86d0...a1.otf": "9f86d0...a1",
+    "manifest.json": "e3b0c4...91",
+    "mimetype": "a1b2c3...44",
+    "pages/0001.fpg": "7f83b1...02",
+    "semantic.json": "2c26b4...ff"
+  },
+  "folio": "1.0"
+}
+```
+
+### 10.2 Detached Signatures (`signatures/<id>.sig.json`)
+A signature signs the exact raw bytes of `integrity.json` (never an ambiguous byte range):
+
+```json
+{
+  "alg": "ed25519",
+  "created": "2026-12-28T11:05:00Z",
+  "integrity_sha256": "<hex-sha256-of-integrity.json>",
+  "public_key": "<base64-pubkey>",
+  "signature": "<base64-signature>",
+  "signer": "Jane Doe <jane@example.com>"
+}
+```
+- Algorithm-agile: `"ed25519"` is mandatory in v1.0; post-quantum algorithms (e.g., `"ml-dsa-65"`) MAY be added via `"alg"`.
+- Changing **any single byte** of any base file invalidates both `integrity.json` and all signatures—making incremental-update shadow attacks impossible.
+
+### 10.3 Optional Confidentiality Wrapper (`.folio.enc` or Sealed Outer Envelope)
+Folio rejects honor-system DRM flags (such as "disable printing" or "disable copying"). When confidentiality is required, the entire `.folio` archive is wrapped in a single authenticated encryption envelope:
+- **KDF:** Argon2id (passphrase) or X25519/ML-KEM (recipient public key).
+- **Cipher:** AES-256-GCM or ChaCha20-Poly1305.
+
+---
+
+## 11. Printing & Rendering Model
+
+Folio requires **zero printer firmware support**:
+- Viewers render each `.fpg` page at screen DPI (e.g., 96–192 DPI) for display and at print DPI (300 or 600 DPI) for printing.
+- Print output is sent directly to modern driverless printers via **IPP Everywhere + PWG Raster** or via OS print spoolers (CUPS / Windows Print Spooler).
