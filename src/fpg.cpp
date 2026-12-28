@@ -449,6 +449,7 @@ FpgAuditResult audit_fpg_page(const FpgPage& page,
     };
 
     FpgAuditResult res;
+    std::map<std::string, double> last_text_y;
     std::vector<GState> stack;
     GState st;
     std::string active_node;
@@ -540,8 +541,14 @@ FpgAuditResult audit_fpg_page(const FpgPage& page,
                                               active_node + " at " + loc(op)});
                     }
                     auto& acc = res.node_texts[active_node];
-                    if (!acc.empty()) acc.push_back(' ');
+                    auto ly = last_text_y.find(active_node);
+                    bool new_line = (ly != last_text_y.end() && std::fabs(y - ly->second) > 0.5);
+                    if (!acc.empty() && new_line && acc.back() != ' ' &&
+                        !op.text_arg.empty() && op.text_arg.front() != ' ') {
+                        acc.push_back(' ');
+                    }
                     acc += op.text_arg;
+                    last_text_y[active_node] = y;
                 }
                 break;
             }

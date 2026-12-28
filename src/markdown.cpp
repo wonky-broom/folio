@@ -1,7 +1,11 @@
 #include "folio/markdown.hpp"
 
+#include "stb_truetype.h"
+
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <map>
 #include <sstream>
 
 namespace folio {
@@ -33,27 +37,119 @@ std::vector<std::string> split_lines(std::string_view text) {
     return lines;
 }
 
-// Word-wrap UTF-8 text into lines that fit within max_width_mm given approximate char width
-std::vector<std::string> wrap_text(const std::string& text, double max_width_mm, double font_mm) {
-    double char_w = font_mm * 0.52;
-    size_t max_chars = std::max<size_t>(12, static_cast<size_t>(max_width_mm / char_w));
-    std::vector<std::string> out;
-    std::istringstream iss(text);
-    std::string word, cur;
-    while (iss >> word) {
-        if (cur.empty()) {
-            cur = word;
-        } else if (cur.size() + 1 + word.size() <= max_chars) {
-            cur.push_back(' ');
-            cur += word;
-        } else {
-            out.push_back(cur);
-            cur = word;
-        }
+bool is_horizontal_rule(std::string_view t) {
+    if (t.size() < 3) return false;
+    char ch = t[0];
+    if (ch != '-' && ch != '*' && ch != '_') return false;
+    size_t count = 0;
+    for (char c : t) {
+        if (c == ch) ++count;
+        else if (c != ' ') return false;
     }
-    if (!cur.empty()) out.push_back(cur);
-    if (out.empty()) out.push_back("");
+    return count >= 3;
+}
+
+// Match ordered list item: "1. text" or "12) text"
+bool parse_ordered_item(std::string_view t, std::string& marker_out, std::string& text_out) {
+    size_t i = 0;
+    while (i < t.size() && std::isdigit(static_cast<unsigned char>(t[i]))) ++i;
+    if (i == 0 || i + 1 >= t.size()) return false;
+    if ((t[i] != '.' && t[i] != ')') || t[i + 1] != ' ') return false;
+    marker_out = std::string(t.substr(0, i + 1));
+    text_out = trim(t.substr(i + 2));
+    return true;
+}
+
+struct InlineRun {
+    std::string text;
+    std::string font_id;  // f_body | f_bold | f_italic | f_mono
+    bool is_code = false;
+    bool is_link = false;
+};
+
+// Parse inline Markdown: **bold**, *italic*, `code`, [label](url)
+std::vector<InlineRun> parse_inline(std::string_view src, const std::string& base_font) {
+    std::vector<InlineRun> runs;
+    auto push = [&](std::string s, const std::string& fid, bool is_code = false, bool is_link = false) {
+        if (s.empty()) return;
+        if (!runs.empty() && runs.back().font_id == fid &&
+            runs.back().is_code == is_code && runs.back().is_link == is_link) {
+            runs.back().text += s;
+        } else {
+            runs.push_back(InlineRun{std::move(s), fid, is_code, is_link});
+        }
+    };
+
+    size_t i = 0;
+    while (i < src.size()) {
+        // Inline code: `...`
+        if (src[i] == '`') {
+            size_t end = src.find('`', i + 1);
+            if (end != std::string_view::npos && end > i + 1) {
+                push(std::string(src.substr(i + 1, end - i - 1)), "f_mono", true, false);
+                i = end + 1;
+                continue;
+            }
+        }
+        // Bold: **...**
+        if (i + 1 < src.size() && src[i] == '*' && src[i + 1] == '*') {
+            size_t end = src.find("**", i + 2);
+            if (end != std::string_view::npos && end > i + 2) {
+                push(std::string(src.substr(i + 2, end - i - 2)), "f_bold", false, false);
+                i = end + 2;
+                continue;
+            }
+        }
+        // Italic: *...*
+        if (src[i] == '*') {
+            size_t end = src.find('*', i + 1);
+            if (end != std::string_view::npos && end > i + 1) {
+                push(std::string(src.substr(i + 1, end - i - 1)), "f_italic", false, false);
+                i = end + 1;
+                continue;
+            }
+        }
+        // Link: [label](url)
+        if (src[i] == '[') {
+            size_t rb = src.find(']', i + 1);
+            if (rb != std::string_view::npos && rb + 1 < src.size() && src[rb + 1] == '(') {
+                size_t rp = src.find(')', rb + 2);
+                if (rp != std::string_view::npos) {
+                    push(std::string(src.substr(i + 1, rb - i - 1)), base_font, false, true);
+                    i = rp + 1;
+                    continue;
+                }
+            }
+        }
+        push(std::string(1, src[i]), base_font, false, false);
+        ++i;
+    }
+    return runs;
+}
+
+std::string strip_inline_text(const std::vector<InlineRun>& runs) {
+    std::string out;
+    for (const auto& r : runs) out += r.text;
     return out;
+}
+
+bool next_utf8_cp(std::string_view s, size_t& pos, uint32_t& cp) {
+    if (pos >= s.size()) return false;
+    unsigned char c = static_cast<unsigned char>(s[pos++]);
+    if (c < 0x80) cp = c;
+    else if ((c & 0xE0) == 0xC0 && pos < s.size())
+        cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(s[pos++]) & 0x3F);
+    else if ((c & 0xF0) == 0xE0 && pos + 1 < s.size()) {
+        cp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(s[pos]) & 0x3F) << 6) |
+             (static_cast<unsigned char>(s[pos + 1]) & 0x3F);
+        pos += 2;
+    } else if ((c & 0xF8) == 0xF0 && pos + 2 < s.size()) {
+        cp = ((c & 0x07) << 18) | ((static_cast<unsigned char>(s[pos]) & 0x3F) << 12) |
+             ((static_cast<unsigned char>(s[pos + 1]) & 0x3F) << 6) |
+             (static_cast<unsigned char>(s[pos + 2]) & 0x3F);
+        pos += 3;
+    } else cp = 0xFFFD;
+    return true;
 }
 
 std::string format_page_path(int page_num) {
@@ -62,15 +158,61 @@ std::string format_page_path(int page_num) {
     return std::string(buf);
 }
 
+struct FontMetricsCache {
+    struct Entry {
+        stbtt_fontinfo info{};
+        bool valid = false;
+    };
+    std::map<std::string, Entry> fonts;
+
+    void init(const Document& doc) {
+        for (const auto& [fid, fd] : doc.manifest.fonts) {
+            auto it = doc.assets.find(fd.asset);
+            if (it == doc.assets.end() || it->second.size() < 16) continue;
+            Entry e;
+            if (stbtt_InitFont(&e.info, it->second.data(), 0)) {
+                e.valid = true;
+                fonts[fid] = e;
+            }
+        }
+    }
+
+    double measure_mm(const std::string& fid, double size_mm, std::string_view text) const {
+        auto it = fonts.find(fid);
+        if (it == fonts.end() || !it->second.valid) {
+            return double(text.size()) * size_mm * 0.50;
+        }
+        const auto& fi = it->second.info;
+        float scale = stbtt_ScaleForPixelHeight(&fi, static_cast<float>(size_mm));
+        double w = 0.0;
+        size_t pos = 0;
+        uint32_t cp = 0;
+        int prev_gid = 0;
+        while (next_utf8_cp(text, pos, cp)) {
+            int gid = stbtt_FindGlyphIndex(&fi, int(cp));
+            if (prev_gid != 0) {
+                w += double(stbtt_GetGlyphKernAdvance(&fi, prev_gid, gid)) * double(scale);
+            }
+            int adv = 0, lsb = 0;
+            stbtt_GetGlyphHMetrics(&fi, gid, &adv, &lsb);
+            w += double(adv) * double(scale);
+            prev_gid = gid;
+        }
+        return w;
+    }
+};
+
 struct LayoutEngine {
     Document& doc;
     MarkdownOptions opts;
+    FontMetricsCache metrics;
     int cur_page = 0;
     double cur_y = 0.0;
     double content_w = 0.0;
 
     LayoutEngine(Document& d, const MarkdownOptions& o) : doc(d), opts(o) {
         content_w = o.page_width_mm - 2.0 * o.margin_mm;
+        metrics.init(d);
         new_page();
     }
 
@@ -80,7 +222,6 @@ struct LayoutEngine {
             format_page_path(cur_page), opts.page_width_mm, opts.page_height_mm, 0.0
         });
         FpgPage p;
-        // Running header & footer as #artifact
         p.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "header", "", {}, {}});
         p.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_body", "", {2.8}, {}});
         p.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.45, 0.45, 0.45, 1.0}, {}});
@@ -108,16 +249,74 @@ struct LayoutEngine {
         }
     }
 
-    void draw_text_node(const std::string& node_id,
-                        const std::string& text,
-                        const std::string& font_id,
-                        double font_mm,
-                        double indent_mm,
-                        double r, double g, double b,
-                        double space_after_mm,
-                        bool draw_quote_bar = false) {
-        auto wrapped = wrap_text(text, content_w - indent_mm, font_mm);
-        double line_h = font_mm * 1.45;
+    void draw_rule() {
+        ensure_space(5.0);
+        auto& page = doc.pages.back();
+        page.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "rule", "", {}, {}});
+        page.ops.push_back(FpgOp{FpgOpKind::Stroke, 0, "", "", {0.78, 0.78, 0.82, 1.0}, {}});
+        page.ops.push_back(FpgOp{FpgOpKind::LineWidth, 0, "", "", {0.25}, {}});
+        page.ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
+        page.ops.push_back(FpgOp{FpgOpKind::MoveTo, 0, "", "", {opts.margin_mm, cur_y + 1.5}, {}});
+        page.ops.push_back(FpgOp{FpgOpKind::LineTo, 0, "", "", {opts.page_width_mm - opts.margin_mm, cur_y + 1.5}, {}});
+        page.ops.push_back(FpgOp{FpgOpKind::DoStroke, 0, "", "", {}, {}});
+        cur_y += 4.5;
+    }
+
+    // Word-wrap and draw rich inline runs (bold, italic, inline code, links) with exact font metrics
+    void draw_inline_runs(const std::string& node_id,
+                          const std::vector<InlineRun>& runs,
+                          double font_mm,
+                          double indent_mm,
+                          double r, double g, double b,
+                          double space_after_mm,
+                          bool draw_quote_bar = false) {
+        struct WordTok {
+            std::string text;
+            std::string font_id;
+            bool is_code;
+            bool is_link;
+            double width_mm;
+            bool leading_space;
+        };
+        std::vector<WordTok> tokens;
+        bool pending_space = false;
+        for (const auto& run : runs) {
+            double sz = run.is_code ? font_mm * 0.90 : font_mm;
+            size_t i = 0;
+            while (i < run.text.size()) {
+                while (i < run.text.size() && run.text[i] == ' ') {
+                    pending_space = true;
+                    ++i;
+                }
+                if (i >= run.text.size()) break;
+                size_t start = i;
+                while (i < run.text.size() && run.text[i] != ' ') ++i;
+                std::string w(run.text.substr(start, i - start));
+                double wm = metrics.measure_mm(run.font_id, sz, w);
+                tokens.push_back(WordTok{std::move(w), run.font_id, run.is_code, run.is_link, wm, pending_space});
+                pending_space = false;
+            }
+        }
+        if (tokens.empty()) return;
+
+        // Group tokens into wrapped lines
+        double max_w = content_w - indent_mm;
+        std::vector<std::vector<WordTok>> wrapped;
+        wrapped.emplace_back();
+        double line_w = 0.0;
+        double sp_w = metrics.measure_mm("f_body", font_mm, " ");
+        for (const auto& tk : tokens) {
+            double add_w = (wrapped.back().empty() ? 0.0 : (tk.leading_space ? sp_w : 0.0)) + tk.width_mm;
+            if (!wrapped.back().empty() && tk.leading_space && line_w + add_w > max_w) {
+                wrapped.emplace_back();
+                line_w = 0.0;
+                add_w = tk.width_mm;
+            }
+            wrapped.back().push_back(tk);
+            line_w += add_w;
+        }
+
+        double line_h = font_mm * 1.48;
         ensure_space(line_h);
 
         int span_page = cur_page;
@@ -127,13 +326,12 @@ struct LayoutEngine {
         auto flush_span = [&]() {
             if (span_y1 > span_y0) {
                 doc.index.nodes[node_id].push_back(NodeSpan{
-                    span_page, opts.margin_mm + indent_mm, span_y0,
-                    content_w - indent_mm, span_y1 - span_y0
+                    span_page, opts.margin_mm + indent_mm, span_y0, max_w, span_y1 - span_y0
                 });
             }
         };
 
-        for (size_t i = 0; i < wrapped.size(); ++i) {
+        for (size_t li = 0; li < wrapped.size(); ++li) {
             if (cur_y + line_h > opts.page_height_mm - opts.margin_mm) {
                 flush_span();
                 new_page();
@@ -142,24 +340,116 @@ struct LayoutEngine {
                 span_y1 = cur_y;
             }
             auto& page = doc.pages.back();
-            if (draw_quote_bar && i == 0) {
+            if (draw_quote_bar) {
                 page.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "rule", "", {}, {}});
-                page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.75, 0.75, 0.80, 1.0}, {}});
+                page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.72, 0.76, 0.86, 1.0}, {}});
                 page.ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
                 page.ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "",
-                                         {opts.margin_mm + 2.0, cur_y, 1.0, line_h * double(wrapped.size())}, {}});
+                                         {opts.margin_mm + 2.0, cur_y, 1.0, line_h}, {}});
                 page.ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
             }
-            page.ops.push_back(FpgOp{FpgOpKind::Node, 0, node_id, "", {}, {}});
-            page.ops.push_back(FpgOp{FpgOpKind::Font, 0, font_id, "", {font_mm}, {}});
-            page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {r, g, b, 1.0}, {}});
-            page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", wrapped[i],
-                                     {opts.margin_mm + indent_mm, cur_y + font_mm}, {}});
+
+            // Merge adjacent tokens on this line with identical style for clean minimal .fpg output
+            double pen_x = opts.margin_mm + indent_mm;
+            const auto& row = wrapped[li];
+            size_t ti = 0;
+            while (ti < row.size()) {
+                std::string fid = row[ti].font_id;
+                bool is_code = row[ti].is_code;
+                bool is_link = row[ti].is_link;
+                bool lead_sp = (ti > 0 && row[ti].leading_space);
+                if (lead_sp && is_code) {
+                    // Emit space before code pill so semantic-visual text parity is exact
+                    page.ops.push_back(FpgOp{FpgOpKind::Node, 0, node_id, "", {}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_body", "", {font_mm}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {r, g, b, 1.0}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", " ", {pen_x, cur_y + font_mm}, {}});
+                    pen_x += sp_w;
+                }
+
+                std::string chunk = (lead_sp && !is_code) ? (" " + row[ti].text) : row[ti].text;
+                size_t tj = ti + 1;
+                while (tj < row.size() && row[tj].font_id == fid &&
+                       row[tj].is_code == is_code && row[tj].is_link == is_link) {
+                    if (row[tj].leading_space) chunk.push_back(' ');
+                    chunk += row[tj].text;
+                    ++tj;
+                }
+                double sz = is_code ? font_mm * 0.90 : font_mm;
+                double chunk_w = metrics.measure_mm(fid, sz, chunk);
+
+                if (is_code) {
+                    page.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "bg", "", {}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.93, 0.94, 0.96, 1.0}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "",
+                                             {pen_x - 0.6, cur_y + 0.4, chunk_w + 1.2, font_mm + 1.1}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
+                }
+
+                page.ops.push_back(FpgOp{FpgOpKind::Node, 0, node_id, "", {}, {}});
+                page.ops.push_back(FpgOp{FpgOpKind::Font, 0, fid, "", {sz}, {}});
+                if (is_link) {
+                    page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.10, 0.31, 0.72, 1.0}, {}});
+                } else if (is_code) {
+                    page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.18, 0.22, 0.30, 1.0}, {}});
+                } else {
+                    page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {r, g, b, 1.0}, {}});
+                }
+                page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", chunk, {pen_x, cur_y + font_mm}, {}});
+                pen_x += chunk_w;
+                ti = tj;
+            }
             cur_y += line_h;
             span_y1 = cur_y;
         }
         flush_span();
         cur_y += space_after_mm;
+    }
+
+    void draw_code_block(const std::string& node_id, const std::string& code) {
+        auto code_lines = split_lines(code);
+        double font_mm = 3.1;
+        double line_h = font_mm * 1.42;
+        ensure_space(line_h + 2.0);
+        int span_page = cur_page;
+        double span_y0 = cur_y;
+        double span_y1 = cur_y;
+
+        auto flush_span = [&]() {
+            if (span_y1 > span_y0) {
+                doc.index.nodes[node_id].push_back(NodeSpan{
+                    span_page, opts.margin_mm, span_y0, content_w, span_y1 - span_y0
+                });
+            }
+        };
+
+        for (const auto& ln : code_lines) {
+            if (cur_y + line_h > opts.page_height_mm - opts.margin_mm) {
+                flush_span();
+                new_page();
+                span_page = cur_page;
+                span_y0 = cur_y;
+                span_y1 = cur_y;
+            }
+            auto& page = doc.pages.back();
+            page.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "bg", "", {}, {}});
+            page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.95, 0.96, 0.97, 1.0}, {}});
+            page.ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
+            page.ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "", {opts.margin_mm, cur_y, content_w, line_h}, {}});
+            page.ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
+
+            if (!ln.empty()) {
+                page.ops.push_back(FpgOp{FpgOpKind::Node, 0, node_id, "", {}, {}});
+                page.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_mono", "", {font_mm}, {}});
+                page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.14, 0.16, 0.22, 1.0}, {}});
+                page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", ln, {opts.margin_mm + 2.5, cur_y + font_mm}, {}});
+            }
+            cur_y += line_h;
+            span_y1 = cur_y;
+        }
+        flush_span();
+        cur_y += 3.0;
     }
 };
 
@@ -169,12 +459,11 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
     Document doc;
     auto lines = split_lines(markdown);
 
-    // Infer title from first H1 if not provided
     std::string title = opts.title;
     if (title.empty()) {
         for (const auto& ln : lines) {
             if (ln.starts_with("# ")) {
-                title = trim(ln.substr(2));
+                title = strip_inline_text(parse_inline(trim(ln.substr(2)), "f_bold"));
                 break;
             }
         }
@@ -203,9 +492,11 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
     };
     std::string body_asset = doc.add_asset("ttf", load_font("/usr/share/fonts/truetype/lato/Lato-Regular.ttf"));
     std::string bold_asset = doc.add_asset("ttf", load_font("/usr/share/fonts/truetype/lato/Lato-Bold.ttf"));
+    std::string ital_asset = doc.add_asset("ttf", load_font("/usr/share/fonts/truetype/lato/Lato-Italic.ttf"));
     std::string mono_asset = doc.add_asset("ttf", load_font("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"));
     doc.manifest.fonts["f_body"] = FontDescriptor{body_asset, "Lato", "normal", 400};
     doc.manifest.fonts["f_bold"] = FontDescriptor{bold_asset, "Lato", "normal", 700};
+    doc.manifest.fonts["f_italic"] = FontDescriptor{ital_asset, "Lato", "italic", 400};
     doc.manifest.fonts["f_mono"] = FontDescriptor{mono_asset, "DejaVu Sans Mono", "normal", 400};
 
     doc.semantic.id = "root";
@@ -223,6 +514,13 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
             continue;
         }
 
+        // Horizontal rule (--- / *** / ___)
+        if (is_horizontal_rule(t)) {
+            layout.draw_rule();
+            ++i;
+            continue;
+        }
+
         // Fenced code block
         if (t.starts_with("```")) {
             ++i;
@@ -232,14 +530,14 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
                 code += lines[i];
                 ++i;
             }
-            if (i < lines.size()) ++i;  // skip closing ```
+            if (i < lines.size()) ++i;
             std::string nid = gen_id();
             SemanticNode node;
             node.id = nid;
             node.type = "code";
             node.text = code;
             doc.semantic.children.push_back(std::move(node));
-            layout.draw_text_node(nid, code, "f_mono", 3.2, 4.0, 0.12, 0.12, 0.16, 3.0);
+            layout.draw_code_block(nid, code);
             continue;
         }
 
@@ -248,15 +546,16 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
             size_t lvl = 0;
             while (lvl < t.size() && lvl < 6 && t[lvl] == '#') ++lvl;
             if (lvl < t.size() && t[lvl] == ' ') {
-                std::string htext = trim(t.substr(lvl + 1));
+                auto runs = parse_inline(trim(t.substr(lvl + 1)), "f_bold");
+                std::string plain = strip_inline_text(runs);
                 std::string nid = gen_id();
                 SemanticNode node;
                 node.id = nid;
                 node.type = "h" + std::to_string(lvl);
-                node.text = htext;
+                node.text = plain;
                 doc.semantic.children.push_back(std::move(node));
-                double sizes[6] = {7.0, 5.6, 4.8, 4.2, 3.8, 3.5};
-                layout.draw_text_node(nid, htext, "f_bold", sizes[lvl - 1], 0.0, 0.06, 0.06, 0.08, 3.0);
+                double sizes[6] = {6.8, 5.4, 4.6, 4.1, 3.8, 3.6};
+                layout.draw_inline_runs(nid, runs, sizes[lvl - 1], 0.0, 0.06, 0.06, 0.08, 3.0);
                 ++i;
                 continue;
             }
@@ -264,19 +563,20 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
 
         // Blockquote
         if (t.starts_with("> ")) {
-            std::string qtext = trim(t.substr(2));
+            std::string qraw = trim(t.substr(2));
             ++i;
             while (i < lines.size() && trim(lines[i]).starts_with("> ")) {
-                qtext += " " + trim(trim(lines[i]).substr(2));
+                qraw += " " + trim(trim(lines[i]).substr(2));
                 ++i;
             }
+            auto runs = parse_inline(qraw, "f_italic");
             std::string nid = gen_id();
             SemanticNode node;
             node.id = nid;
             node.type = "blockquote";
-            node.text = qtext;
+            node.text = strip_inline_text(runs);
             doc.semantic.children.push_back(std::move(node));
-            layout.draw_text_node(nid, qtext, "f_body", 3.7, 6.0, 0.25, 0.25, 0.30, 3.0, true);
+            layout.draw_inline_runs(nid, runs, 3.7, 6.0, 0.24, 0.26, 0.32, 3.0, true);
             continue;
         }
 
@@ -289,28 +589,62 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
             while (i < lines.size()) {
                 std::string lt = trim(lines[i]);
                 if (!lt.starts_with("- ") && !lt.starts_with("* ")) break;
-                std::string item_text = trim(lt.substr(2));
+                auto runs = parse_inline(trim(lt.substr(2)), "f_body");
                 std::string nid = gen_id();
                 SemanticNode item;
                 item.id = nid;
                 item.type = "item";
-                item.text = item_text;
+                item.text = strip_inline_text(runs);
                 list_node.children.push_back(std::move(item));
 
-                // Draw bullet as #artifact, item text bound to #node
-                auto& page = doc.pages.back();
                 layout.ensure_space(5.5);
+                auto& page = doc.pages.back();
                 page.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "rule", "", {}, {}});
                 page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.15, 0.15, 0.15, 1.0}, {}});
                 page.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_body", "", {3.8}, {}});
                 page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", "•",
                                          {opts.margin_mm + 2.0, layout.cur_y + 3.8}, {}});
-                layout.draw_text_node(nid, item_text, "f_body", 3.8, 6.0, 0.12, 0.12, 0.12, 1.5);
+                layout.draw_inline_runs(nid, runs, 3.8, 6.0, 0.12, 0.12, 0.12, 1.4);
                 ++i;
             }
             doc.semantic.children.push_back(std::move(list_node));
             layout.cur_y += 2.0;
             continue;
+        }
+
+        // Ordered list (1. 2. 3.)
+        {
+            std::string marker, item_raw;
+            if (parse_ordered_item(t, marker, item_raw)) {
+                SemanticNode list_node;
+                list_node.id = gen_id();
+                list_node.type = "list";
+                list_node.ordered = true;
+                while (i < lines.size()) {
+                    std::string lt = trim(lines[i]);
+                    if (!parse_ordered_item(lt, marker, item_raw)) break;
+                    auto runs = parse_inline(item_raw, "f_body");
+                    std::string nid = gen_id();
+                    SemanticNode item;
+                    item.id = nid;
+                    item.type = "item";
+                    item.text = strip_inline_text(runs);
+                    list_node.children.push_back(std::move(item));
+
+                    layout.ensure_space(5.5);
+                    auto& page = doc.pages.back();
+                    page.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "rule", "", {}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.20, 0.20, 0.24, 1.0}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_bold", "", {3.7}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", marker,
+                                             {opts.margin_mm + 1.0, layout.cur_y + 3.8}, {}});
+                    layout.draw_inline_runs(nid, runs, 3.8, 7.5, 0.12, 0.12, 0.12, 1.6);
+                    ++i;
+                }
+                doc.semantic.children.push_back(std::move(list_node));
+                layout.cur_y += 2.0;
+                continue;
+            }
         }
 
         // Markdown table
@@ -322,7 +656,6 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
             while (i < lines.size()) {
                 std::string rt = trim(lines[i]);
                 if (rt.empty() || rt.front() != '|' || rt.back() != '|') break;
-                // Skip separator row | --- | --- |
                 bool is_sep = true;
                 for (char c : rt) {
                     if (c != '|' && c != '-' && c != ':' && c != ' ') {
@@ -348,21 +681,31 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
                 double col_w = cells.empty() ? layout.content_w : (layout.content_w / double(cells.size()));
                 layout.ensure_space(6.5);
                 double row_y = layout.cur_y;
+                if (first_row) {
+                    auto& page = doc.pages.back();
+                    page.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "bg", "", {}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.93, 0.94, 0.96, 1.0}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "", {opts.margin_mm, row_y, layout.content_w, 5.8}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
+                }
                 for (size_t c = 0; c < cells.size(); ++c) {
+                    auto cruns = parse_inline(cells[c], first_row ? "f_bold" : "f_body");
+                    std::string plain = strip_inline_text(cruns);
                     std::string cid = gen_id();
                     SemanticNode cell;
                     cell.id = cid;
                     cell.type = first_row ? "th" : "td";
-                    cell.text = cells[c];
+                    cell.text = plain;
                     tr.children.push_back(std::move(cell));
 
                     double cx = opts.margin_mm + double(c) * col_w;
                     auto& page = doc.pages.back();
                     page.ops.push_back(FpgOp{FpgOpKind::Node, 0, cid, "", {}, {}});
-                    page.ops.push_back(FpgOp{FpgOpKind::Font, 0, first_row ? "f_bold" : "f_body", "", {3.5}, {}});
+                    page.ops.push_back(FpgOp{FpgOpKind::Font, 0, first_row ? "f_bold" : "f_body", "", {3.4}, {}});
                     page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.10, 0.10, 0.12, 1.0}, {}});
-                    page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", cells[c], {cx + 1.0, row_y + 3.8}, {}});
-                    doc.index.nodes[cid].push_back(NodeSpan{layout.cur_page, cx, row_y, col_w, 5.5});
+                    page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", plain, {cx + 1.2, row_y + 3.9}, {}});
+                    doc.index.nodes[cid].push_back(NodeSpan{layout.cur_page, cx, row_y, col_w, 5.8});
                 }
                 layout.cur_y += 6.0;
                 tbl.children.push_back(std::move(tr));
@@ -374,25 +717,30 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
             continue;
         }
 
-        // Standard paragraph (join consecutive plain lines)
-        std::string para = t;
+        // Paragraph (respecting Markdown trailing-two-spaces hard line breaks)
+        std::string para_raw = t;
+        bool hard_break = lines[i].size() >= 2 && lines[i].ends_with("  ");
         ++i;
-        while (i < lines.size()) {
+        while (!hard_break && i < lines.size()) {
             std::string nt = trim(lines[i]);
+            std::string tmp_m, tmp_t;
             if (nt.empty() || nt[0] == '#' || nt.starts_with("- ") || nt.starts_with("* ") ||
-                nt.starts_with("> ") || nt.starts_with("```") || (nt.front() == '|' && nt.back() == '|')) {
+                nt.starts_with("> ") || nt.starts_with("```") || is_horizontal_rule(nt) ||
+                parse_ordered_item(nt, tmp_m, tmp_t) || (nt.front() == '|' && nt.back() == '|')) {
                 break;
             }
-            para += " " + nt;
+            para_raw += " " + nt;
+            hard_break = lines[i].size() >= 2 && lines[i].ends_with("  ");
             ++i;
         }
+        auto runs = parse_inline(para_raw, "f_body");
         std::string nid = gen_id();
         SemanticNode pnode;
         pnode.id = nid;
         pnode.type = "p";
-        pnode.text = para;
+        pnode.text = strip_inline_text(runs);
         doc.semantic.children.push_back(std::move(pnode));
-        layout.draw_text_node(nid, para, "f_body", 3.8, 0.0, 0.12, 0.12, 0.12, 3.0);
+        layout.draw_inline_runs(nid, runs, 3.8, 0.0, 0.12, 0.12, 0.12, hard_break ? 0.8 : 2.8);
     }
 
     return doc;

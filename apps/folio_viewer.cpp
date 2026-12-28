@@ -382,8 +382,8 @@ void draw_frame(ViewerState& st) {
         } else {
             std::snprintf(badge, sizeof(badge), "✓ Valid v1.0");
         }
-        int bw = sys1_font_measure(f_bold, badge) + 16;
-        int bx = W - bw - 8;
+        int bw = sys1_font_measure(f_bold, badge) + 20;
+        int bx = W - bw - 12;
         if (bx > tx + 4) {
             sys1_fill_round_rect_c(&st.app, bx, 7, bw, 22, 4, ok ? SYS1_COL_TINT_GREEN : SYS1_COL_TINT_RED);
             sys1_frame_rect_c(&st.app, bx, 7, bw, 22, ok ? SYS1_COL_GREEN : SYS1_COL_RED, 1);
