@@ -193,6 +193,7 @@ Every drawing operation (`do_fill`, `do_stroke`, `text`, `glyphs`, `img`) MUST o
 - `alpha <a:0..1>` — Set global opacity multiplier.
 
 ### 7.3 Color, Compositing & Stroke Style
+- **Default Page Canvas:** Every page initializes to opaque white (`1.0 1.0 1.0 1.0` in sRGB, or `0 0 0 0 1` in CMYK), representing physical paper. Viewers MUST NOT make the page canvas transparent.
 - **Compositing Model:** All overlapping fills, strokes, glyphs, and images MUST be composited using **premultiplied sRGB Porter-Duff `source-over`** blending so renderers match pixel-for-pixel.
 - `fill <r> <g> <b> <a>` — Set sRGB fill color (`0.0` to `1.0`).
 - `stroke <r> <g> <b> <a>` — Set sRGB stroke color (`0.0` to `1.0`).
@@ -230,7 +231,8 @@ Every drawing operation (`do_fill`, `do_stroke`, `text`, `glyphs`, `img`) MUST o
 To prevent attacks where a malicious document presents one value visually (to a human) and a different value semantically (to a parser, screen reader, or AI agent), or hides prompt-injection text invisibly on the page:
 
 1. **Text Parity (Mandatory for `origin: "native"` and `"generated"`):**
-   - For every `#node <id>` with a `text` property in `semantic.json`, concatenating the UTF-8 strings from all `text` and `glyphs` commands bound to `#node <id>` across all pages (normalizing whitespace runs to single spaces) MUST equal the normalized `text` of that node in `semantic.json`.
+   - Text strings SHOULD be encoded in **Unicode NFC**.
+   - For every `#node <id>` with a `text` property in `semantic.json`, concatenating the UTF-8 strings from all `text` and `glyphs` commands bound to `#node <id>` across all pages—after normalizing both sides to **Unicode NFC** and collapsing whitespace runs to single ASCII spaces—MUST equal the normalized `text` of that node in `semantic.json`.
 2. **Visibility & Legibility Rule (Mandatory):**
    - Every `text` or `glyphs` command bound to a `#node` MUST be visibly legible:
      - Effective opacity (`alpha * fill.a`) MUST be `>= 0.05`.
@@ -317,4 +319,17 @@ Folio rejects honor-system DRM flags (such as "disable printing" or "disable cop
 
 Folio requires **zero printer firmware support**:
 - Viewers render each `.fpg` page at screen DPI (e.g., 96–192 DPI) for display and at print DPI (300 or 600 DPI) for printing.
+- Renderers SHOULD use **unhinted outline rasterization** for embedded OpenType/TrueType fonts to maximize cross-platform visual determinism.
 - Print output is sent directly to modern driverless printers via **IPP Everywhere + PWG Raster** or via OS print spoolers (CUPS / Windows Print Spooler).
+
+---
+
+## 13. Conformance & Resource Safety Limits
+
+Conformant readers MUST enforce bounded resource usage to prevent decompression bombs and memory-exhaustion attacks:
+- **JSON Nesting Depth:** Maximum `64` levels.
+- **Graphics State Stack:** Maximum `64` nested `save`/`restore` frames.
+- **Page Dimensions:** `width` and `height` MUST be `> 0.0 mm` and `<= 5000.0 mm` (5 meters).
+- **Decompression Safety:** Readers MUST guard against ZIP/Deflate bombs (recommended default limits: `256 MiB` uncompressed per entry, `100:1` compression ratio, unless explicitly overridden by the user).
+- **ZIP64:** Permitted only when the archive exceeds `4 GiB` or `65,535` entries.
+- **Bit-Rot Model:** Per-entry ZIP CRC-32 and `integrity.json` SHA-256 provide exact corruption detection with page-level blast-radius isolation. Forward error correction / bit-rot repair is intentionally left to the storage or archival layer (e.g., ZFS/Btrfs, replication, or external PAR2 sidecars).
