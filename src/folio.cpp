@@ -1,0 +1,715 @@
+#include "folio/folio.hpp"
+
+#include <algorithm>
+#include <set>
+#include <sstream>
+
+namespace folio {
+
+namespace {
+
+bool is_allowed_node_type(std::string_view t) {
+    static const std::set<std::string_view> kTypes = {
+        "doc", "section", "blockquote", "footnote",
+        "h1", "h2", "h3", "h4", "h5", "h6", "p", "code", "span", "link",
+        "list", "item", "table", "tr", "th", "td", "figure", "caption"
+    };
+    return kTypes.count(t) > 0;
+}
+
+bool is_allowed_asset_ext(std::string_view ext) {
+    return ext == "otf" || ext == "ttf" || ext == "png" || ext == "jpg" || ext == "icc";
+}
+
+JsonValue manifest_to_json(const Manifest& m) {
+    JsonValue::Object o;
+    o["folio"] = m.folio;
+    o["id"] = m.id;
+    o["title"] = m.title;
+    {
+        JsonValue::Array arr;
+        for (const auto& a : m.authors) arr.emplace_back(a);
+        o["authors"] = std::move(arr);
+    }
+    o["lang"] = m.lang;
+    o["created"] = m.created;
+    o["origin"] = m.origin;
+    o["generator"] = m.generator;
+    o["color_space"] = m.color_space;
+    if (m.icc_profile) o["icc_profile"] = *m.icc_profile;
+    if (m.description) o["description"] = *m.description;
+    if (!m.subject.empty()) {
+        JsonValue::Array arr;
+        for (const auto& s : m.subject) arr.emplace_back(s);
+        o["subject"] = std::move(arr);
+    }
+    if (m.rights) o["rights"] = *m.rights;
+    if (m.supersedes) o["supersedes"] = *m.supersedes;
+
+    JsonValue::Object fonts_obj;
+    for (const auto& [fid, fd] : m.fonts) {
+        JsonValue::Object fo;
+        fo["asset"] = fd.asset;
+        fo["family"] = fd.family;
+        fo["style"] = fd.style;
+        fo["weight"] = fd.weight;
+        fonts_obj[fid] = std::move(fo);
+    }
+    o["fonts"] = std::move(fonts_obj);
+
+    JsonValue::Array pages_arr;
+    for (const auto& p : m.pages) {
+        JsonValue::Object po;
+        po["path"] = p.path;
+        po["width"] = p.width;
+        po["height"] = p.height;
+        po["bleed"] = p.bleed;
+        pages_arr.emplace_back(std::move(po));
+    }
+    o["pages"] = std::move(pages_arr);
+    return JsonValue(std::move(o));
+}
+
+Result<Manifest> manifest_from_json(const JsonValue& j) {
+    if (!j.is_object()) return Result<Manifest>::failure("MANIFEST_TYPE", "manifest.json must be an object");
+    Manifest m;
+    auto req_str = [&](const char* k, std::string& dst) -> bool {
+        const auto* v = j.get(k);
+        if (!v || !v->is_string() || v->as_string().empty()) return false;
+        dst = v->as_string();
+        return true;
+    };
+    if (!req_str("folio", m.folio)) return Result<Manifest>::failure("MANIFEST_FIELD", "Missing manifest.folio");
+    if (!req_str("id", m.id)) return Result<Manifest>::failure("MANIFEST_FIELD", "Missing manifest.id");
+    if (!req_str("title", m.title)) return Result<Manifest>::failure("MANIFEST_FIELD", "Missing manifest.title");
+    if (!req_str("lang", m.lang)) return Result<Manifest>::failure("MANIFEST_FIELD", "Missing manifest.lang");
+    if (!req_str("created", m.created)) return Result<Manifest>::failure("MANIFEST_FIELD", "Missing manifest.created");
+    if (!req_str("origin", m.origin)) return Result<Manifest>::failure("MANIFEST_FIELD", "Missing manifest.origin");
+    if (!req_str("generator", m.generator)) return Result<Manifest>::failure("MANIFEST_FIELD", "Missing manifest.generator");
+    if (!req_str("color_space", m.color_space)) return Result<Manifest>::failure("MANIFEST_FIELD", "Missing manifest.color_space");
+
+    if (const auto* v = j.get("authors"); v && v->is_array()) {
+        for (const auto& a : v->as_array()) {
+            if (a.is_string()) m.authors.push_back(a.as_string());
+        }
+    }
+    if (const auto* v = j.get("icc_profile"); v && v->is_string()) m.icc_profile = v->as_string();
+    if (const auto* v = j.get("description"); v && v->is_string()) m.description = v->as_string();
+    if (const auto* v = j.get("rights"); v && v->is_string()) m.rights = v->as_string();
+    if (const auto* v = j.get("supersedes"); v && v->is_string()) m.supersedes = v->as_string();
+    if (const auto* v = j.get("subject"); v && v->is_array()) {
+        for (const auto& s : v->as_array()) {
+            if (s.is_string()) m.subject.push_back(s.as_string());
+        }
+    }
+
+    if (const auto* f = j.get("fonts"); f && f->is_object()) {
+        for (const auto& [fid, fv] : f->as_object()) {
+            if (!fv.is_object()) continue;
+            FontDescriptor fd;
+            if (const auto* a = fv.get("asset"); a && a->is_string()) fd.asset = a->as_string();
+            if (const auto* fm = fv.get("family"); fm && fm->is_string()) fd.family = fm->as_string();
+            if (const auto* st = fv.get("style"); st && st->is_string()) fd.style = st->as_string();
+            if (const auto* w = fv.get("weight"); w && w->is_number()) fd.weight = w->as_int();
+            m.fonts[fid] = std::move(fd);
+        }
+    }
+
+    const auto* pages = j.get("pages");
+    if (!pages || !pages->is_array() || pages->as_array().empty()) {
+        return Result<Manifest>::failure("MANIFEST_PAGES", "manifest.pages must be a non-empty array");
+    }
+    for (const auto& pj : pages->as_array()) {
+        if (!pj.is_object()) return Result<Manifest>::failure("MANIFEST_PAGES", "Page entry must be an object");
+        PageDescriptor pd;
+        if (const auto* p = pj.get("path"); p && p->is_string()) pd.path = p->as_string();
+        if (const auto* w = pj.get("width"); w && w->is_number()) pd.width = w->as_number();
+        if (const auto* h = pj.get("height"); h && h->is_number()) pd.height = h->as_number();
+        if (const auto* b = pj.get("bleed"); b && b->is_number()) pd.bleed = b->as_number();
+        m.pages.push_back(std::move(pd));
+    }
+    return Result<Manifest>::success(std::move(m));
+}
+
+JsonValue semantic_to_json(const SemanticNode& n) {
+    JsonValue::Object o;
+    o["id"] = n.id;
+    o["type"] = n.type;
+    if (n.text) o["text"] = *n.text;
+    if (n.alt) o["alt"] = *n.alt;
+    if (n.href) o["href"] = *n.href;
+    if (n.data_ref) o["data_ref"] = *n.data_ref;
+    if (n.lang) o["lang"] = *n.lang;
+    if (n.ordered) o["ordered"] = *n.ordered;
+    if (n.colspan) o["colspan"] = *n.colspan;
+    if (n.rowspan) o["rowspan"] = *n.rowspan;
+    if (!n.children.empty()) {
+        JsonValue::Array arr;
+        for (const auto& c : n.children) arr.push_back(semantic_to_json(c));
+        o["children"] = std::move(arr);
+    }
+    return JsonValue(std::move(o));
+}
+
+Result<SemanticNode> semantic_from_json(const JsonValue& j) {
+    if (!j.is_object()) return Result<SemanticNode>::failure("SEMANTIC_TYPE", "Semantic node must be an object");
+    SemanticNode n;
+    const auto* id = j.get("id");
+    const auto* type = j.get("type");
+    if (!id || !id->is_string() || id->as_string().empty()) {
+        return Result<SemanticNode>::failure("SEMANTIC_ID", "Semantic node missing id");
+    }
+    if (!type || !type->is_string() || type->as_string().empty()) {
+        return Result<SemanticNode>::failure("SEMANTIC_TYPE", "Semantic node missing type");
+    }
+    n.id = id->as_string();
+    n.type = type->as_string();
+    if (const auto* v = j.get("text"); v && v->is_string()) n.text = v->as_string();
+    if (const auto* v = j.get("alt"); v && v->is_string()) n.alt = v->as_string();
+    if (const auto* v = j.get("href"); v && v->is_string()) n.href = v->as_string();
+    if (const auto* v = j.get("data_ref"); v && v->is_string()) n.data_ref = v->as_string();
+    if (const auto* v = j.get("lang"); v && v->is_string()) n.lang = v->as_string();
+    if (const auto* v = j.get("ordered"); v && v->is_bool()) n.ordered = v->as_bool();
+    if (const auto* v = j.get("colspan"); v && v->is_number()) n.colspan = v->as_int();
+    if (const auto* v = j.get("rowspan"); v && v->is_number()) n.rowspan = v->as_int();
+    if (const auto* c = j.get("children"); c && c->is_array()) {
+        for (const auto& cj : c->as_array()) {
+            auto child = semantic_from_json(cj);
+            if (!child) return child;
+            n.children.push_back(std::move(child.value()));
+        }
+    }
+    return Result<SemanticNode>::success(std::move(n));
+}
+
+JsonValue index_to_json(const SpatialIndex& idx) {
+    JsonValue::Object o;
+    o["folio"] = idx.folio;
+    JsonValue::Object nodes_obj;
+    for (const auto& [nid, spans] : idx.nodes) {
+        JsonValue::Array arr;
+        for (const auto& sp : spans) {
+            JsonValue::Object so;
+            so["page"] = sp.page;
+            JsonValue::Array bb;
+            bb.emplace_back(sp.x);
+            bb.emplace_back(sp.y);
+            bb.emplace_back(sp.w);
+            bb.emplace_back(sp.h);
+            so["bbox"] = std::move(bb);
+            arr.emplace_back(std::move(so));
+        }
+        nodes_obj[nid] = std::move(arr);
+    }
+    o["nodes"] = std::move(nodes_obj);
+    return JsonValue(std::move(o));
+}
+
+Result<SpatialIndex> index_from_json(const JsonValue& j) {
+    if (!j.is_object()) return Result<SpatialIndex>::failure("INDEX_TYPE", "index.json must be an object");
+    SpatialIndex idx;
+    if (const auto* v = j.get("folio"); v && v->is_string()) idx.folio = v->as_string();
+    const auto* nodes = j.get("nodes");
+    if (!nodes || !nodes->is_object()) {
+        return Result<SpatialIndex>::failure("INDEX_NODES", "index.json missing 'nodes' object");
+    }
+    for (const auto& [nid, arr] : nodes->as_object()) {
+        if (!arr.is_array()) return Result<SpatialIndex>::failure("INDEX_NODE", "Node spans must be array");
+        std::vector<NodeSpan> spans;
+        for (const auto& sj : arr.as_array()) {
+            if (!sj.is_object()) return Result<SpatialIndex>::failure("INDEX_SPAN", "Span must be object");
+            NodeSpan sp;
+            const auto* p = sj.get("page");
+            const auto* bb = sj.get("bbox");
+            if (!p || !p->is_number() || !bb || !bb->is_array() || bb->as_array().size() != 4) {
+                return Result<SpatialIndex>::failure("INDEX_SPAN", "Span requires page and 4-element bbox");
+            }
+            sp.page = p->as_int();
+            sp.x = bb->as_array()[0].as_number();
+            sp.y = bb->as_array()[1].as_number();
+            sp.w = bb->as_array()[2].as_number();
+            sp.h = bb->as_array()[3].as_number();
+            spans.push_back(sp);
+        }
+        idx.nodes[nid] = std::move(spans);
+    }
+    return Result<SpatialIndex>::success(std::move(idx));
+}
+
+void collect_semantic_nodes(const SemanticNode& n,
+                            std::map<std::string, const SemanticNode*>& out,
+                            ValidationReport& report) {
+    if (!is_allowed_node_type(n.type)) {
+        report.add_error("SEMANTIC_TYPE", "Unknown semantic node type '" + n.type + "' on node " + n.id);
+    }
+    if (out.count(n.id) > 0) {
+        report.add_error("SEMANTIC_DUP_ID", "Duplicate semantic node id: " + n.id);
+    } else {
+        out[n.id] = &n;
+    }
+    if (n.type == "figure" && (!n.alt || n.alt->empty()) && (!n.text || n.text->empty())) {
+        report.add_error("SEMANTIC_ALT", "Figure node '" + n.id + "' requires descriptive 'alt' attribute");
+    }
+    for (const auto& c : n.children) collect_semantic_nodes(c, out, report);
+}
+
+void extract_text_impl(const SemanticNode& n, std::string& out) {
+    if (n.text && !n.text->empty()) {
+        if (!out.empty()) out.push_back('\n');
+        out += *n.text;
+    }
+    for (const auto& c : n.children) extract_text_impl(c, out);
+}
+
+void extract_md_impl(const SemanticNode& n, std::string& out) {
+    if (n.type == "h1" && n.text) { out += "# " + *n.text + "\n\n"; return; }
+    if (n.type == "h2" && n.text) { out += "## " + *n.text + "\n\n"; return; }
+    if (n.type == "h3" && n.text) { out += "### " + *n.text + "\n\n"; return; }
+    if (n.type == "h4" && n.text) { out += "#### " + *n.text + "\n\n"; return; }
+    if (n.type == "p" && n.text) { out += *n.text + "\n\n"; return; }
+    if (n.type == "code" && n.text) { out += "```\n" + *n.text + "\n```\n\n"; return; }
+    if (n.type == "blockquote" && n.text) { out += "> " + *n.text + "\n\n"; return; }
+    if (n.type == "item" && n.text) { out += "- " + *n.text + "\n"; return; }
+    if (n.type == "figure" && n.alt) { out += "![Figure: " + *n.alt + "]\n\n"; return; }
+    if (n.type == "table") {
+        bool header_done = false;
+        for (const auto& row : n.children) {
+            if (row.type != "tr") continue;
+            out += "|";
+            for (const auto& cell : row.children) {
+                out += " " + (cell.text ? *cell.text : "") + " |";
+            }
+            out += "\n";
+            if (!header_done && !row.children.empty()) {
+                out += "|";
+                for (size_t i = 0; i < row.children.size(); ++i) out += " --- |";
+                out += "\n";
+                header_done = true;
+            }
+        }
+        out += "\n";
+        return;
+    }
+    for (const auto& c : n.children) extract_md_impl(c, out);
+    if (n.type == "list") out += "\n";
+}
+
+bool is_excluded_from_integrity(std::string_view name) {
+    return name == "integrity.json" ||
+           name.starts_with("signatures/") ||
+           name.starts_with("overlays/");
+}
+
+}  // namespace
+
+std::string Document::add_asset(const std::string& ext, std::vector<uint8_t> bytes) {
+    std::string h = Sha256::hex(bytes);
+    std::string path = "assets/sha256/" + h + "." + ext;
+    assets[path] = std::move(bytes);
+    return path;
+}
+
+Result<Document> Document::load_bytes(const uint8_t* data, size_t len, const ZipLimits& limits) {
+    auto zip_res = ZipArchive::read_bytes(data, len, limits);
+    if (!zip_res) return Result<Document>::failure(zip_res.error().code, zip_res.error().message);
+    const auto& zip = zip_res.value();
+
+    // Verify mimetype is present and exact
+    const auto* mt = zip.get_entry("mimetype");
+    if (!mt || mt->method != 0) {
+        return Result<Document>::failure("FOLIO_MIMETYPE", "Missing or compressed 'mimetype' entry");
+    }
+    std::string mt_str(mt->data.begin(), mt->data.end());
+    if (mt_str != kMimeType) {
+        return Result<Document>::failure("FOLIO_MIMETYPE", "Invalid mimetype: " + mt_str);
+    }
+
+    auto read_json = [&](const std::string& name) -> Result<JsonValue> {
+        const auto* e = zip.get_entry(name);
+        if (!e) return Result<JsonValue>::failure("FOLIO_MISSING", "Missing required entry: " + name);
+        std::string_view sv(reinterpret_cast<const char*>(e->data.data()), e->data.size());
+        return JsonValue::parse(sv);
+    };
+
+    auto mj = read_json("manifest.json");
+    if (!mj) return Result<Document>::failure(mj.error().code, mj.error().message);
+    auto m_res = manifest_from_json(mj.value());
+    if (!m_res) return Result<Document>::failure(m_res.error().code, m_res.error().message);
+
+    auto sj = read_json("semantic.json");
+    if (!sj) return Result<Document>::failure(sj.error().code, sj.error().message);
+    auto s_res = semantic_from_json(sj.value());
+    if (!s_res) return Result<Document>::failure(s_res.error().code, s_res.error().message);
+
+    auto ij = read_json("index.json");
+    if (!ij) return Result<Document>::failure(ij.error().code, ij.error().message);
+    auto i_res = index_from_json(ij.value());
+    if (!i_res) return Result<Document>::failure(i_res.error().code, i_res.error().message);
+
+    Document doc;
+    doc.manifest = std::move(m_res.value());
+    doc.semantic = std::move(s_res.value());
+    doc.index = std::move(i_res.value());
+
+    for (const auto& pd : doc.manifest.pages) {
+        const auto* pe = zip.get_entry(pd.path);
+        if (!pe) {
+            return Result<Document>::failure("FOLIO_PAGE", "Missing page stream: " + pd.path);
+        }
+        std::string_view psv(reinterpret_cast<const char*>(pe->data.data()), pe->data.size());
+        auto fp = FpgPage::parse(psv);
+        if (!fp) return Result<Document>::failure(fp.error().code, fp.error().message);
+        doc.pages.push_back(std::move(fp.value()));
+    }
+
+    for (const auto& [name, entry] : zip.entries()) {
+        if (name.starts_with("assets/sha256/")) {
+            doc.assets[name] = entry.data;
+        } else if (name.starts_with("data/")) {
+            doc.data_files[name] = entry.data;
+        } else if (name.starts_with("signatures/")) {
+            doc.signatures[name] = std::string(entry.data.begin(), entry.data.end());
+        } else if (name.starts_with("overlays/")) {
+            doc.overlays[name] = std::string(entry.data.begin(), entry.data.end());
+        } else if (name == "integrity.json") {
+            doc.integrity_sha256 = Sha256::hex(entry.data);
+        }
+    }
+
+    return Result<Document>::success(std::move(doc));
+}
+
+Result<Document> Document::load_file(const std::string& path, const ZipLimits& limits) {
+    auto zip_res = ZipArchive::read_file(path, limits);
+    if (!zip_res) return Result<Document>::failure(zip_res.error().code, zip_res.error().message);
+    // Re-read raw bytes for uniform path (avoid double work by delegating to file read)
+    auto bytes = zip_res.value().write_bytes();
+    // Wait: we must validate the exact original archive bytes, not re-written ones!
+    // Read file bytes directly:
+    std::vector<uint8_t> raw;
+    {
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return Result<Document>::failure("IO_READ", "Failed to open file: " + path);
+        std::fseek(f, 0, SEEK_END);
+        long sz = std::ftell(f);
+        std::fseek(f, 0, SEEK_SET);
+        if (sz > 0) {
+            raw.resize(static_cast<size_t>(sz));
+            if (std::fread(raw.data(), 1, raw.size(), f) != raw.size()) {
+                std::fclose(f);
+                return Result<Document>::failure("IO_READ", "Failed to read file: " + path);
+            }
+        }
+        std::fclose(f);
+    }
+    return load_bytes(raw.data(), raw.size(), limits);
+}
+
+Result<std::vector<uint8_t>> Document::save_bytes() {
+    if (pages.size() != manifest.pages.size()) {
+        return Result<std::vector<uint8_t>>::failure(
+            "FOLIO_SAVE", "pages.size() does not match manifest.pages.size()");
+    }
+    ZipArchive zip;
+    zip.set_entry("mimetype", std::string_view(kMimeType), false);
+    zip.set_entry("manifest.json", manifest_to_json(manifest).dump_canonical(), true);
+    zip.set_entry("semantic.json", semantic_to_json(semantic).dump_canonical(), true);
+    zip.set_entry("index.json", index_to_json(index).dump_canonical(), true);
+
+    for (size_t i = 0; i < pages.size(); ++i) {
+        zip.set_entry(manifest.pages[i].path, pages[i].serialize(), true);
+    }
+    for (const auto& [path, bytes] : assets) {
+        bool compress = !(path.ends_with(".png") || path.ends_with(".jpg"));
+        zip.set_entry(path, bytes, compress);
+    }
+    for (const auto& [path, bytes] : data_files) {
+        zip.set_entry(path, bytes, true);
+    }
+
+    // Build canonical integrity.json over all base files
+    JsonValue::Object files_map;
+    for (const auto& [name, entry] : zip.entries()) {
+        if (is_excluded_from_integrity(name)) continue;
+        files_map[name] = Sha256::hex(entry.data);
+    }
+    JsonValue::Object integ;
+    integ["folio"] = kFolioVersion;
+    integ["alg"] = "sha256";
+    integ["files"] = std::move(files_map);
+    std::string integ_str = JsonValue(std::move(integ)).dump_canonical();
+    integrity_sha256 = Sha256::hex(integ_str);
+    zip.set_entry("integrity.json", integ_str, true);
+
+    for (const auto& [path, sig] : signatures) zip.set_entry(path, sig, true);
+    for (const auto& [path, ov] : overlays) zip.set_entry(path, ov, true);
+
+    return zip.write_bytes();
+}
+
+Status Document::save_file(const std::string& path) {
+    auto bytes = save_bytes();
+    if (!bytes) return Status::failure(bytes.error().code, bytes.error().message);
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return Status::failure("IO_WRITE", "Failed to open output file: " + path);
+    if (!bytes.value().empty() &&
+        std::fwrite(bytes.value().data(), 1, bytes.value().size(), f) != bytes.value().size()) {
+        std::fclose(f);
+        return Status::failure("IO_WRITE", "Failed to write file: " + path);
+    }
+    std::fclose(f);
+    return Status::success();
+}
+
+ValidationReport Document::validate() const {
+    ValidationReport report;
+
+    if (manifest.folio != kFolioVersion) {
+        report.add_error("MANIFEST_VERSION", "Unsupported folio version: " + manifest.folio);
+    }
+    if (manifest.origin != "native" && manifest.origin != "scanned-ocr" && manifest.origin != "generated") {
+        report.add_error("MANIFEST_ORIGIN", "Invalid manifest.origin: " + manifest.origin);
+    }
+    if (manifest.color_space != "srgb" && manifest.color_space != "display-p3" && manifest.color_space != "cmyk") {
+        report.add_error("MANIFEST_COLOR", "Invalid manifest.color_space: " + manifest.color_space);
+    }
+    if (manifest.color_space == "cmyk" && (!manifest.icc_profile || assets.find(*manifest.icc_profile) == assets.end())) {
+        report.add_error("MANIFEST_ICC", "color_space 'cmyk' requires an embedded icc_profile asset");
+    }
+    if (manifest.pages.size() != pages.size()) {
+        report.add_error("PAGE_COUNT", "Manifest page count does not match loaded pages");
+    }
+    for (size_t i = 0; i < manifest.pages.size(); ++i) {
+        const auto& pd = manifest.pages[i];
+        if (pd.width <= 0.0 || pd.width > kMaxPageDimensionMm ||
+            pd.height <= 0.0 || pd.height > kMaxPageDimensionMm) {
+            report.add_error("PAGE_DIM", "Page " + std::to_string(i + 1) + " dimensions out of bounds (0..5000 mm)");
+        }
+    }
+
+    // Semantic tree validation
+    if (semantic.type != "doc") {
+        report.add_error("SEMANTIC_ROOT", "Root semantic node must have type 'doc'");
+    }
+    std::map<std::string, const SemanticNode*> node_map;
+    collect_semantic_nodes(semantic, node_map, report);
+
+    // Spatial index validation
+    for (const auto& [nid, spans] : index.nodes) {
+        if (node_map.find(nid) == node_map.end()) {
+            report.add_error("INDEX_ORPHAN", "index.json references unknown node_id: " + nid);
+        }
+        for (const auto& sp : spans) {
+            if (sp.page < 1 || sp.page > int(manifest.pages.size())) {
+                report.add_error("INDEX_PAGE", "index.json page out of range for node: " + nid);
+            }
+        }
+    }
+
+    // Asset hash & allowlist validation
+    for (const auto& [path, bytes] : assets) {
+        std::string prefix = "assets/sha256/";
+        if (!path.starts_with(prefix)) {
+            report.add_error("ASSET_PATH", "Asset outside assets/sha256/: " + path);
+            continue;
+        }
+        std::string rest = path.substr(prefix.size());
+        size_t dot = rest.rfind('.');
+        if (dot == std::string::npos || dot != 64) {
+            report.add_error("ASSET_NAME", "Asset filename must be <64-hex>.<ext>: " + path);
+            continue;
+        }
+        std::string expected_hex = rest.substr(0, dot);
+        std::string ext = rest.substr(dot + 1);
+        if (!is_allowed_asset_ext(ext)) {
+            report.add_error("ASSET_EXT", "Forbidden asset format: ." + ext);
+        }
+        std::string actual_hex = Sha256::hex(bytes);
+        if (actual_hex != expected_hex) {
+            report.add_error("ASSET_HASH", "SHA-256 mismatch for asset: " + path);
+        }
+    }
+
+    // Audit every .fpg page and accumulate visible text per node
+    std::map<std::string, std::string> visual_node_texts;
+    for (size_t i = 0; i < pages.size() && i < manifest.pages.size(); ++i) {
+        auto audit = audit_fpg_page(pages[i], int(i + 1), manifest.pages[i].width, manifest.pages[i].height, manifest);
+        for (auto& iss : audit.issues) report.issues.push_back(std::move(iss));
+        for (const auto& [nid, txt] : audit.node_texts) {
+            if (node_map.find(nid) == node_map.end()) {
+                report.add_error("FPG_NODE", "Page " + std::to_string(i + 1) + " references unknown #node " + nid);
+            }
+            auto& acc = visual_node_texts[nid];
+            if (!acc.empty()) acc.push_back(' ');
+            acc += txt;
+        }
+    }
+
+    // Semantic-Visual Parity Check (mandatory for native & generated documents)
+    if (manifest.origin != "scanned-ocr") {
+        for (const auto& [nid, nptr] : node_map) {
+            if (!nptr->text || nptr->text->empty()) continue;
+            std::string sem_norm = normalize_whitespace(*nptr->text);
+            auto it = visual_node_texts.find(nid);
+            std::string vis_norm = (it == visual_node_texts.end()) ? "" : normalize_whitespace(it->second);
+            if (sem_norm != vis_norm) {
+                report.add_error("PARITY_MISMATCH",
+                                 "Semantic-visual text mismatch on #node " + nid +
+                                 ": semantic=\"" + sem_norm + "\" vs visual=\"" + vis_norm + "\"");
+            }
+        }
+    }
+
+    return report;
+}
+
+ValidationReport Document::validate_bytes(const uint8_t* data, size_t len, const ZipLimits& limits) {
+    ValidationReport report;
+    auto zip_res = ZipArchive::read_bytes(data, len, limits);
+    if (!zip_res) {
+        report.add_error(zip_res.error().code, zip_res.error().message);
+        return report;
+    }
+    const auto& zip = zip_res.value();
+
+    // ISO/IEC 21320-1 strict order check: mimetype must be entry #1
+    if (zip.original_order().empty() || zip.original_order()[0] != "mimetype") {
+        report.add_error("ZIP_ORDER", "Entry #1 in archive MUST be 'mimetype'");
+    }
+    for (size_t i = 2; i < zip.original_order().size(); ++i) {
+        if (zip.original_order()[i - 1] > zip.original_order()[i]) {
+            report.add_error("ZIP_ORDER", "Entries after 'mimetype' MUST be sorted lexicographically");
+            break;
+        }
+    }
+
+    // Verify integrity.json matches every base file
+    const auto* integ_entry = zip.get_entry("integrity.json");
+    if (!integ_entry) {
+        report.add_error("INTEGRITY_MISSING", "Missing required integrity.json");
+    } else {
+        std::string_view isv(reinterpret_cast<const char*>(integ_entry->data.data()), integ_entry->data.size());
+        auto ij = JsonValue::parse(isv);
+        if (!ij || !ij.value().is_object()) {
+            report.add_error("INTEGRITY_JSON", "Malformed integrity.json");
+        } else {
+            const auto* files = ij.value().get("files");
+            if (!files || !files->is_object()) {
+                report.add_error("INTEGRITY_FILES", "integrity.json missing 'files' map");
+            } else {
+                const auto& fmap = files->as_object();
+                for (const auto& [name, entry] : zip.entries()) {
+                    if (is_excluded_from_integrity(name)) continue;
+                    auto it = fmap.find(name);
+                    if (it == fmap.end() || !it->second.is_string()) {
+                        report.add_error("INTEGRITY_UNHASHED", "Base file missing from integrity.json: " + name);
+                        continue;
+                    }
+                    std::string actual = Sha256::hex(entry.data);
+                    if (actual != it->second.as_string()) {
+                        report.add_error("INTEGRITY_TAMPER", "SHA-256 tamper detected in: " + name);
+                    }
+                }
+                for (const auto& [name, _] : fmap) {
+                    if (!zip.has_entry(name)) {
+                        report.add_error("INTEGRITY_DELETED", "File listed in integrity.json is missing: " + name);
+                    }
+                }
+            }
+        }
+    }
+
+    auto doc_res = load_bytes(data, len, limits);
+    if (!doc_res) {
+        report.add_error(doc_res.error().code, doc_res.error().message);
+        return report;
+    }
+    auto doc_rep = doc_res.value().validate();
+    for (auto& iss : doc_rep.issues) report.issues.push_back(std::move(iss));
+    return report;
+}
+
+ValidationReport Document::validate_file(const std::string& path, const ZipLimits& limits) {
+    ValidationReport report;
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) {
+        report.add_error("IO_READ", "Failed to open file: " + path);
+        return report;
+    }
+    std::fseek(f, 0, SEEK_END);
+    long sz = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    std::vector<uint8_t> raw;
+    if (sz > 0) {
+        raw.resize(static_cast<size_t>(sz));
+        if (std::fread(raw.data(), 1, raw.size(), f) != raw.size()) {
+            std::fclose(f);
+            report.add_error("IO_READ", "Failed to read file: " + path);
+            return report;
+        }
+    }
+    std::fclose(f);
+    return validate_bytes(raw.data(), raw.size(), limits);
+}
+
+std::string Document::extract_text() const {
+    std::string out;
+    extract_text_impl(semantic, out);
+    return out;
+}
+
+std::string Document::extract_markdown() const {
+    std::string out;
+    extract_md_impl(semantic, out);
+    return out;
+}
+
+Document Document::create_demo() {
+    Document doc;
+    doc.manifest.id = "urn:uuid:folio-demo-0001";
+    doc.manifest.title = "Folio v1.0 Reference Document";
+    doc.manifest.authors = {"System 1"};
+    doc.manifest.lang = "en-AU";
+    doc.manifest.created = "2026-12-28T12:00:00Z";
+    doc.manifest.origin = "native";
+    doc.manifest.generator = "libfolio 1.0";
+    doc.manifest.color_space = "srgb";
+    doc.manifest.description = "A self-contained, AI-safe, archival Folio v1.0 demonstration document.";
+    doc.manifest.rights = "CC0-1.0";
+
+    // Minimal placeholder font asset (real documents embed subsetted .otf/.ttf)
+    std::string font_asset = doc.add_asset("ttf", {'O', 'T', 'T', 'O', 0, 1, 0, 0});
+    doc.manifest.fonts["f_body"] = FontDescriptor{font_asset, "Inter", "normal", 400};
+    doc.manifest.fonts["f_bold"] = FontDescriptor{font_asset, "Inter", "normal", 700};
+    doc.manifest.pages.push_back(PageDescriptor{"pages/0001.fpg", 210.0, 297.0, 0.0});
+
+    doc.semantic.id = "root";
+    doc.semantic.type = "doc";
+    doc.semantic.children = {
+        SemanticNode{"n1", "h1", "Folio v1.0 Reference Document", std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, {}},
+        SemanticNode{"n2", "p", "This archival document binds every visible glyph to a verified semantic node.", std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, {}}
+    };
+
+    doc.index.nodes["n1"] = {NodeSpan{1, 20.0, 22.0, 170.0, 10.0}};
+    doc.index.nodes["n2"] = {NodeSpan{1, 20.0, 40.0, 170.0, 8.0}};
+
+    FpgPage p1;
+    p1.ops = {
+        FpgOp{FpgOpKind::Artifact, 0, "header", "", {}, {}},
+        FpgOp{FpgOpKind::Font, 0, "f_body", "", {3.0}, {}},
+        FpgOp{FpgOpKind::Fill, 0, "", "", {0.45, 0.45, 0.45, 1.0}, {}},
+        FpgOp{FpgOpKind::Text, 0, "", "Folio v1.0 — Archival Standard", {20.0, 12.0}, {}},
+        FpgOp{FpgOpKind::Node, 0, "n1", "", {}, {}},
+        FpgOp{FpgOpKind::Font, 0, "f_bold", "", {7.0}, {}},
+        FpgOp{FpgOpKind::Fill, 0, "", "", {0.08, 0.08, 0.08, 1.0}, {}},
+        FpgOp{FpgOpKind::Text, 0, "", "Folio v1.0 Reference Document", {20.0, 30.0}, {}},
+        FpgOp{FpgOpKind::Node, 0, "n2", "", {}, {}},
+        FpgOp{FpgOpKind::Font, 0, "f_body", "", {3.88}, {}},
+        FpgOp{FpgOpKind::Fill, 0, "", "", {0.15, 0.15, 0.15, 1.0}, {}},
+        FpgOp{FpgOpKind::Text, 0, "", "This archival document binds every visible glyph to a verified semantic node.", {20.0, 46.0}, {}}
+    };
+    doc.pages.push_back(std::move(p1));
+    return doc;
+}
+
+}  // namespace folio

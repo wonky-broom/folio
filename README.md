@@ -15,5 +15,22 @@ Folio is a clean-room replacement for PDF designed for 100-year longevity, zero 
 ## Specification
 Read the full v1.0 draft specification in [SPEC.md](./SPEC.md).
 
+## Building `libfolio` (Zero External Dependencies, Pure C++20)
+```bash
+make all test
+```
+This builds:
+- `build/libfolio.a` — Static C++20 library (SHA-256, RFC 8259/8785 JCS JSON, RFC 1951 DEFLATE/INFLATE, ISO/IEC 21320-1 strict ZIP, `.fpg` v1.0 parser/serializer/auditor, and Folio v1.0 validator/packer)
+- `build/folio` — Reference CLI (`demo`, `validate`, `inspect`, `text`, `md`)
+- `build/test_folio` — Conformance & security test suite
+
+### CLI Examples
+```bash
+./build/folio demo sample.folio
+./build/folio validate sample.folio
+./build/folio inspect sample.folio
+./build/folio md sample.folio
+```
+
 ## License
 To be decided (open specification).
