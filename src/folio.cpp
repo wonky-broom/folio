@@ -13,7 +13,7 @@ bool is_allowed_node_type(std::string_view t) {
     static const std::set<std::string_view> kTypes = {
         "doc", "section", "blockquote", "footnote",
         "h1", "h2", "h3", "h4", "h5", "h6", "p", "code", "span", "link",
-        "list", "item", "table", "tr", "th", "td", "figure", "caption"
+        "list", "item", "table", "tr", "th", "td", "figure", "caption", "math"
     };
     return kTypes.count(t) > 0;
 }
@@ -192,6 +192,8 @@ JsonValue semantic_to_json(const SemanticNode& n) {
     o["type"] = n.type;
     if (n.text) o["text"] = *n.text;
     if (n.alt) o["alt"] = *n.alt;
+    if (n.latex) o["latex"] = *n.latex;
+    if (n.display) o["display"] = *n.display;
     if (n.href) o["href"] = *n.href;
     if (n.data_ref) o["data_ref"] = *n.data_ref;
     if (n.lang) o["lang"] = *n.lang;
@@ -221,6 +223,8 @@ Result<SemanticNode> semantic_from_json(const JsonValue& j) {
     n.type = type->as_string();
     if (const auto* v = j.get("text"); v && v->is_string()) n.text = v->as_string();
     if (const auto* v = j.get("alt"); v && v->is_string()) n.alt = v->as_string();
+    if (const auto* v = j.get("latex"); v && v->is_string()) n.latex = v->as_string();
+    if (const auto* v = j.get("display"); v && v->is_bool()) n.display = v->as_bool();
     if (const auto* v = j.get("href"); v && v->is_string()) n.href = v->as_string();
     if (const auto* v = j.get("data_ref"); v && v->is_string()) n.data_ref = v->as_string();
     if (const auto* v = j.get("lang"); v && v->is_string()) n.lang = v->as_string();
@@ -305,11 +309,17 @@ void collect_semantic_nodes(const SemanticNode& n,
     if (n.type == "figure" && (!n.alt || n.alt->empty()) && (!n.text || n.text->empty())) {
         report.add_error("SEMANTIC_ALT", "Figure node '" + n.id + "' requires descriptive 'alt' attribute");
     }
+    if (n.type == "math" && (!n.latex || n.latex->empty())) {
+        report.add_error("SEMANTIC_LATEX", "Math node '" + n.id + "' requires non-empty 'latex' attribute");
+    }
     for (const auto& c : n.children) collect_semantic_nodes(c, out, report);
 }
 
 void extract_text_impl(const SemanticNode& n, std::string& out) {
-    if (n.text && !n.text->empty()) {
+    if (n.type == "math" && n.latex && !n.latex->empty()) {
+        if (!out.empty()) out.push_back('\n');
+        out += *n.latex;
+    } else if (n.text && !n.text->empty()) {
         if (!out.empty()) out.push_back('\n');
         out += *n.text;
     }
@@ -326,6 +336,11 @@ void extract_md_impl(const SemanticNode& n, std::string& out) {
     if (n.type == "blockquote" && n.text) { out += "> " + *n.text + "\n\n"; return; }
     if (n.type == "item" && n.text) { out += "- " + *n.text + "\n"; return; }
     if (n.type == "figure" && n.alt) { out += "![Figure: " + *n.alt + "]\n\n"; return; }
+    if (n.type == "math" && n.latex) {
+        if (n.display.value_or(true)) out += "$$\n" + *n.latex + "\n$$\n\n";
+        else out += "$" + *n.latex + "$\n\n";
+        return;
+    }
     if (n.type == "table") {
         bool header_done = false;
         for (const auto& row : n.children) {
@@ -687,9 +702,10 @@ ValidationReport Document::validate() const {
         }
     }
 
-    // Semantic-Visual Parity Check (mandatory for native & generated documents)
+    // Semantic-Visual Parity Check (mandatory for native & generated documents; math uses latex as ground truth)
     if (manifest.origin != "scanned-ocr") {
         for (const auto& [nid, nptr] : node_map) {
+            if (nptr->type == "math") continue;
             if (!nptr->text || nptr->text->empty()) continue;
             std::string sem_norm = normalize_whitespace(*nptr->text);
             auto it = visual_node_texts.find(nid);
@@ -843,10 +859,11 @@ Document Document::create_demo() {
 
     doc.semantic.id = "root";
     doc.semantic.type = "doc";
-    doc.semantic.children = {
-        SemanticNode{"n1", "h1", "Folio v1.0 Reference Document", std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, {}},
-        SemanticNode{"n2", "p", "This archival document binds every visible glyph to a verified semantic node.", std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, {}}
-    };
+    {
+        SemanticNode n1; n1.id = "n1"; n1.type = "h1"; n1.text = "Folio v1.0 Reference Document";
+        SemanticNode n2; n2.id = "n2"; n2.type = "p"; n2.text = "This archival document binds every visible glyph to a verified semantic node.";
+        doc.semantic.children = {std::move(n1), std::move(n2)};
+    }
 
     doc.index.nodes["n1"] = {NodeSpan{1, 20.0, 22.0, 170.0, 10.0}};
     doc.index.nodes["n2"] = {NodeSpan{1, 20.0, 40.0, 170.0, 8.0}};

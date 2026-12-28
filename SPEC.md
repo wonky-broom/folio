@@ -145,14 +145,16 @@ A single root node (`"type": "doc"`) representing the complete logical structure
 | **Headings & Text** | `h1`, `h2`, `h3`, `h4`, `h5`, `h6`, `p`, `code`, `span`, `link` |
 | **Lists** | `list` (`"ordered": true\|false`), `item` |
 | **Tables** | `table`, `tr`, `th`, `td` (optional `colspan`, `rowspan`) |
-| **Figures & Media** | `figure`, `caption` |
+| **Figures & Media** | `figure`, `caption`, `math` |
 
 ### Node Properties
 - `id` (required): Unique string across the document (`[a-zA-Z0-9_-]+`).
 - `type` (required): One of the allowed node types above.
 - `text` (optional): Exact UTF-8 text content of a leaf node.
 - `children` (optional): Ordered array of child nodes.
-- `alt` (required on `figure` if no descriptive text): Accessible text description.
+- `alt` (required on `figure` if no descriptive text; optional spoken description on `math`): Accessible text description.
+- `latex` (required on `math`): Canonical LaTeX math source (e.g., `"\\int_0^{\\infty} e^{-x^2}\\,dx"`).
+- `display` (optional on `math`): `true` for display/block equation, `false` for inline math.
 - `href` (required on `link`): Target URI (`https://`, `mailto:`, or internal `#<node_id>`). Readers MUST NEVER auto-fetch external URIs.
 - `data_ref` (optional): Path to a machine-readable dataset under `data/` (e.g., `data/invoice.json` or `data/chart.csv`).
 - `lang` (optional): BCP 47 language override for multilingual spans.
@@ -250,8 +252,9 @@ To prevent attacks where a malicious document presents one value visually (to a 
    - Any `#node` text violating these rules triggers a mandatory **Hidden-Text Violation**; conformant validators MUST reject or flag the document, and AI/text extractors MUST quarantine violating nodes.
 3. **Scanned-OCR Documents (`origin: "scanned-ocr"`):**
    - Scanned documents MUST NOT draw invisible OCR text opcodes over page scans. Instead, the scanned raster page is drawn via `img`, the recognized text lives cleanly in `semantic.json`, and word/paragraph highlight coordinates live in `index.json`.
-4. **Visual-Only Nodes:**
+4. **Visual-Only & Mathematical Nodes:**
    - Any `#node` drawn purely as vector paths or raster images (e.g., charts, diagrams) MUST be typed as `figure` with a descriptive `alt` attribute (and optional `data_ref`).
+   - Nodes of type `math` MUST provide a non-empty `latex` attribute as their authoritative semantic representation; they are exempt from literal glyph-to-string parity (since spatially laid-out math glyphs do not match raw LaTeX), while remaining strictly subject to the **Visibility & Legibility Rule** above.
 
 ---
 

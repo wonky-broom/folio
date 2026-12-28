@@ -320,6 +320,26 @@ void test_nfc_and_binary_asset_guards() {
     doc2.add_asset("otf", svg_font);
     auto r2 = doc2.validate();
     check(!r2.valid() && has_issue_code(r2, "ASSET_FONT_SVG"), "rejects OpenType font with embedded SVG table");
+
+    // Math node: valid with latex + visual glyphs (exempt from literal string parity, enforces visibility)
+    auto doc3 = Document::create_demo();
+    SemanticNode eq;
+    eq.id = "eq1";
+    eq.type = "math";
+    eq.latex = "\\int_0^{\\infty} e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}";
+    eq.display = true;
+    eq.alt = "Gaussian integral";
+    doc3.semantic.children.push_back(eq);
+    doc3.index.nodes["eq1"] = {NodeSpan{1, 20.0, 60.0, 80.0, 12.0}};
+    doc3.pages[0].ops.push_back(FpgOp{FpgOpKind::Node, 0, "eq1", "", {}, {}});
+    doc3.pages[0].ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_body", "", {4.0}, {}});
+    doc3.pages[0].ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.1, 0.1, 0.1, 1.0}, {}});
+    doc3.pages[0].ops.push_back(FpgOp{FpgOpKind::Text, 0, "", "∫ e^-x^2 dx = √π / 2", {20.0, 68.0}, {}});
+    auto mbytes = doc3.save_bytes();
+    check(mbytes.ok() && Document::validate_bytes(mbytes.value().data(), mbytes.value().size()).valid(),
+          "math node validates with canonical latex + visual glyphs");
+    check(doc3.extract_markdown().find("\\int_0^{\\infty}") != std::string::npos,
+          "extract_markdown preserves exact LaTeX for math nodes");
 }
 
 }  // namespace

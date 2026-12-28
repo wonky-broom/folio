@@ -89,6 +89,8 @@ struct SemanticNode {
     std::string type;
     std::optional<std::string> text;
     std::optional<std::string> alt;
+    std::optional<std::string> latex;
+    std::optional<bool> display;
     std::optional<std::string> href;
     std::optional<std::string> data_ref;
     std::optional<std::string> lang;
