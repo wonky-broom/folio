@@ -45,6 +45,22 @@ void folio_builder_add_data(FolioBuilder* b,
                             const void* bytes,
                             size_t len);
 
+// Optional document lifecycle metadata (status: draft|review|approved|superseded)
+void folio_builder_set_lifecycle(FolioBuilder* b,
+                                 const char* status,
+                                 const char* revision,
+                                 const char* supersedes);
+
+// Open a .folio archive and extract either embedded data/source.md (*out_from_source=1)
+// or semantic.json Markdown (*out_from_source=0). Caller must free(*out_utf8).
+// Returns 1 on success, 0 on error.
+int folio_extract_source_or_markdown(const char* folio_path,
+                                     char** out_utf8,
+                                     size_t* out_len,
+                                     int* out_from_source,
+                                     char* err_buf,
+                                     size_t err_cap);
+
 // Returns 0-indexed page index
 int folio_builder_add_page(FolioBuilder* b, double width_mm, double height_mm);
 

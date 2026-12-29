@@ -6,6 +6,7 @@
 #include "stb_truetype.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <fstream>
@@ -159,12 +160,62 @@ void folio_builder_add_data(FolioBuilder* b,
     b->doc.data_files[data_path] = std::vector<uint8_t>(ptr, ptr + len);
 }
 
+void folio_builder_set_lifecycle(FolioBuilder* b,
+                                 const char* status,
+                                 const char* revision,
+                                 const char* supersedes) {
+    if (!b) return;
+    if (status && status[0]) b->doc.manifest.status = status;
+    if (revision && revision[0]) b->doc.manifest.revision = revision;
+    if (supersedes && supersedes[0]) b->doc.manifest.supersedes = supersedes;
+}
+
+int folio_extract_source_or_markdown(const char* folio_path,
+                                     char** out_utf8,
+                                     size_t* out_len,
+                                     int* out_from_source,
+                                     char* err_buf,
+                                     size_t err_cap) {
+    if (out_utf8) *out_utf8 = nullptr;
+    if (out_len) *out_len = 0;
+    if (out_from_source) *out_from_source = 0;
+    if (!folio_path || !folio_path[0] || !out_utf8) {
+        set_err(err_buf, err_cap, "Invalid arguments");
+        return 0;
+    }
+    auto res = folio::Document::load_file(folio_path);
+    if (!res) {
+        set_err(err_buf, err_cap, "[" + res.error().code + "] " + res.error().message);
+        return 0;
+    }
+    const auto& doc = res.value();
+    std::string text;
+    auto it = doc.data_files.find("data/source.md");
+    if (it != doc.data_files.end() && !it->second.empty()) {
+        text.assign(reinterpret_cast<const char*>(it->second.data()), it->second.size());
+        if (out_from_source) *out_from_source = 1;
+    } else {
+        text = doc.extract_markdown();
+        if (out_from_source) *out_from_source = 0;
+    }
+    char* buf = static_cast<char*>(std::malloc(text.size() + 1));
+    if (!buf) {
+        set_err(err_buf, err_cap, "Out of memory");
+        return 0;
+    }
+    if (!text.empty()) std::memcpy(buf, text.data(), text.size());
+    buf[text.size()] = '\0';
+    *out_utf8 = buf;
+    if (out_len) *out_len = text.size();
+    return 1;
+}
+
 int folio_builder_add_page(FolioBuilder* b, double width_mm, double height_mm) {
     if (!b) return -1;
     int idx = static_cast<int>(b->doc.pages.size());
     char pbuf[32];
     std::snprintf(pbuf, sizeof(pbuf), "pages/%04d.fpg", idx + 1);
-    b->doc.manifest.pages.push_back(folio::PageDescriptor{pbuf, width_mm, height_mm, 0.0});
+    b->doc.manifest.pages.push_back(folio::PageDescriptor{pbuf, width_mm, height_mm, 0.0, std::nullopt});
     b->doc.pages.emplace_back();
     return idx;
 }
