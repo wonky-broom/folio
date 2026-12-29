@@ -132,17 +132,33 @@ Result<SignatureRecord> SignatureRecord::parse_json(std::string_view json_text) 
         !req("signer", r.signer)) {
         return Result<SignatureRecord>::failure("SIG_FIELD", "Missing required field in signature JSON");
     }
+    if (const auto* cc = j.value().get("cert_chain"); cc && cc->is_array()) {
+        for (const auto& c : cc->as_array()) {
+            if (c.is_string() && !c.as_string().empty()) r.cert_chain_b64.push_back(c.as_string());
+        }
+    }
+    if (const auto* ts = j.value().get("timestamp_token"); ts && ts->is_string() && !ts->as_string().empty()) {
+        r.timestamp_token_b64 = ts->as_string();
+    }
     return Result<SignatureRecord>::success(std::move(r));
 }
 
 std::string SignatureRecord::to_canonical_json() const {
     JsonValue::Object o;
     o["alg"] = alg;
+    if (!cert_chain_b64.empty()) {
+        JsonValue::Array arr;
+        for (const auto& c : cert_chain_b64) arr.emplace_back(c);
+        o["cert_chain"] = std::move(arr);
+    }
     o["created"] = created;
     o["integrity_sha256"] = integrity_sha256;
     o["public_key"] = public_key_b64;
     o["signature"] = signature_b64;
     o["signer"] = signer;
+    if (timestamp_token_b64 && !timestamp_token_b64->empty()) {
+        o["timestamp_token"] = *timestamp_token_b64;
+    }
     return JsonValue(std::move(o)).dump_canonical();
 }
 

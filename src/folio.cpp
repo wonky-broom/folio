@@ -20,14 +20,37 @@ bool is_allowed_node_type(std::string_view t) {
 }
 
 bool is_allowed_asset_ext(std::string_view ext) {
-    return ext == "otf" || ext == "ttf" || ext == "png" || ext == "jpg" || ext == "icc";
+    return ext == "otf" || ext == "ttf" || ext == "png" || ext == "jpg" || ext == "icc" || ext == "cmyk";
 }
 
 // Deep binary header validation for Spec Section 9 (Assets & Media Allowlist)
 void validate_asset_binary(const std::string& path,
                            std::string_view ext,
                            const std::vector<uint8_t>& bytes,
+                           const std::string& color_space,
                            ValidationReport& report) {
+    if (ext == "cmyk") {
+        if (color_space != "cmyk") {
+            report.add_error("ASSET_CMYK_CS", ".cmyk raster asset requires manifest.color_space == 'cmyk': " + path);
+            return;
+        }
+        if (bytes.size() < 16 || std::memcmp(bytes.data(), "CMYK", 4) != 0) {
+            report.add_error("ASSET_CMYK", "Invalid .cmyk header magic: " + path);
+            return;
+        }
+        uint32_t w = uint32_t(bytes[4]) | (uint32_t(bytes[5]) << 8) | (uint32_t(bytes[6]) << 16) | (uint32_t(bytes[7]) << 24);
+        uint32_t h = uint32_t(bytes[8]) | (uint32_t(bytes[9]) << 8) | (uint32_t(bytes[10]) << 16) | (uint32_t(bytes[11]) << 24);
+        uint8_t bpc = bytes[12];
+        if (w == 0 || h == 0 || (bpc != 8 && bpc != 16)) {
+            report.add_error("ASSET_CMYK", "Invalid .cmyk dimensions or bits_per_channel: " + path);
+            return;
+        }
+        uint64_t expected = 16ull + uint64_t(w) * uint64_t(h) * 4ull * uint64_t(bpc / 8);
+        if (bytes.size() != expected) {
+            report.add_error("ASSET_CMYK", "Truncated or mismatched .cmyk pixel buffer size: " + path);
+        }
+        return;
+    }
     if (ext == "png") {
         static constexpr uint8_t kPngSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
         if (bytes.size() < 8 || std::memcmp(bytes.data(), kPngSig, 8) != 0) {
@@ -774,7 +797,7 @@ ValidationReport Document::validate() const {
         if (actual_hex != expected_hex) {
             report.add_error("ASSET_HASH", "SHA-256 mismatch for asset: " + path);
         }
-        validate_asset_binary(path, ext, bytes, report);
+        validate_asset_binary(path, ext, bytes, manifest.color_space, report);
     }
 
     // Audit every .fpg page and accumulate visible text per node

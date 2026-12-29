@@ -613,12 +613,38 @@ Result<ImageBuffer> render_page(const Document& doc, size_t page_index, double d
             case FpgOpKind::Image: {
                 auto ait = doc.assets.find(op.str_arg);
                 if (ait == doc.assets.end()) break;
+                Vec2 p0 = st.mtx.apply(op.nums[0], op.nums[1]);
+                Vec2 p1 = st.mtx.apply(op.nums[0] + op.nums[2], op.nums[1] + op.nums[3]);
+                if (op.str_arg.ends_with(".cmyk") && ait->second.size() >= 16 &&
+                    std::memcmp(ait->second.data(), "CMYK", 4) == 0) {
+                    const uint8_t* b = ait->second.data();
+                    uint32_t iw = uint32_t(b[4]) | (uint32_t(b[5]) << 8) | (uint32_t(b[6]) << 16) | (uint32_t(b[7]) << 24);
+                    uint32_t ih = uint32_t(b[8]) | (uint32_t(b[9]) << 8) | (uint32_t(b[10]) << 16) | (uint32_t(b[11]) << 24);
+                    uint8_t bpc = b[12];
+                    size_t stride = (bpc == 16) ? 8 : 4;
+                    if (iw > 0 && ih > 0 && (bpc == 8 || bpc == 16) &&
+                        ait->second.size() == 16 + size_t(iw) * size_t(ih) * stride) {
+                        std::vector<uint8_t> rgba(size_t(iw) * size_t(ih) * 4);
+                        for (size_t px = 0; px < size_t(iw) * size_t(ih); ++px) {
+                            const uint8_t* src = b + 16 + px * stride;
+                            double c = (bpc == 16 ? double((uint16_t(src[0]) << 8) | src[1]) / 65535.0 : src[0] / 255.0);
+                            double m = (bpc == 16 ? double((uint16_t(src[2]) << 8) | src[3]) / 65535.0 : src[1] / 255.0);
+                            double y = (bpc == 16 ? double((uint16_t(src[4]) << 8) | src[5]) / 65535.0 : src[2] / 255.0);
+                            double k = (bpc == 16 ? double((uint16_t(src[6]) << 8) | src[7]) / 65535.0 : src[3] / 255.0);
+                            rgba[px * 4 + 0] = static_cast<uint8_t>(std::lround((1.0 - c) * (1.0 - k) * 255.0));
+                            rgba[px * 4 + 1] = static_cast<uint8_t>(std::lround((1.0 - m) * (1.0 - k) * 255.0));
+                            rgba[px * 4 + 2] = static_cast<uint8_t>(std::lround((1.0 - y) * (1.0 - k) * 255.0));
+                            rgba[px * 4 + 3] = 255;
+                        }
+                        draw_image_bilinear(img, rgba.data(), int(iw), int(ih),
+                                            p0.x, p0.y, p1.x - p0.x, p1.y - p0.y, st.clip, st.alpha);
+                    }
+                    break;
+                }
                 int iw = 0, ih = 0, comp = 0;
                 unsigned char* pixels = stbi_load_from_memory(
                     ait->second.data(), int(ait->second.size()), &iw, &ih, &comp, 4);
                 if (!pixels) break;
-                Vec2 p0 = st.mtx.apply(op.nums[0], op.nums[1]);
-                Vec2 p1 = st.mtx.apply(op.nums[0] + op.nums[2], op.nums[1] + op.nums[3]);
                 draw_image_bilinear(img, pixels, iw, ih, p0.x, p0.y, p1.x - p0.x, p1.y - p0.y, st.clip, st.alpha);
                 stbi_image_free(pixels);
                 break;

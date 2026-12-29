@@ -341,6 +341,38 @@ void test_nfc_and_binary_asset_guards() {
           "math node validates with canonical latex + visual glyphs");
     check(doc3.extract_markdown().find("\\int_0^{\\infty}") != std::string::npos,
           "extract_markdown preserves exact LaTeX for math nodes");
+
+    // Optional SignatureRecord cert_chain & RFC 3161 timestamp_token roundtrip
+    SignatureRecord sr;
+    sr.alg = "ed25519";
+    sr.created = "2026-12-29T00:00:00Z";
+    sr.integrity_sha256 = "abcd";
+    sr.public_key_b64 = "AAAA";
+    sr.signature_b64 = "BBBB";
+    sr.signer = "Legal Signer";
+    sr.cert_chain_b64 = {"MIIB...", "MIIC..."};
+    sr.timestamp_token_b64 = "MIID...";
+    auto sr2 = SignatureRecord::parse_json(sr.to_canonical_json());
+    check(sr2.ok() && sr2.value().cert_chain_b64.size() == 2 &&
+              sr2.value().timestamp_token_b64 == "MIID...",
+          "SignatureRecord preserves optional cert_chain & RFC 3161 timestamp_token");
+
+    // Commercial print lossless .cmyk raster asset validation & rendering
+    auto doc4 = Document::create_demo();
+    doc4.manifest.color_space = "cmyk";
+    doc4.manifest.icc_profile = doc4.add_asset("icc", {'I', 'C', 'C', '4', 0, 0, 0, 0});
+    std::vector<uint8_t> cmyk(16 + 2 * 2 * 4, 0);
+    cmyk[0] = 'C'; cmyk[1] = 'M'; cmyk[2] = 'Y'; cmyk[3] = 'K';
+    cmyk[4] = 2; cmyk[8] = 2; cmyk[12] = 8;  // 2x2 8-bit CMYK
+    cmyk[16] = 255;  // pure cyan pixel
+    std::string cmyk_path = doc4.add_asset("cmyk", cmyk);
+    doc4.pages[0].ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "bg", "", {}, {}});
+    doc4.pages[0].ops.push_back(FpgOp{FpgOpKind::Image, 0, cmyk_path, "", {10, 10, 10, 10}, {}});
+    auto cbytes = doc4.save_bytes();
+    check(cbytes.ok() && Document::validate_bytes(cbytes.value().data(), cbytes.value().size()).valid(),
+          "lossless .cmyk raster asset validates in CMYK document");
+    auto cimg = render_page(doc4, 0, 72.0);
+    check(cimg.ok(), "lossless .cmyk raster asset renders cleanly");
 }
 
 }  // namespace

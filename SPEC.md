@@ -265,6 +265,7 @@ All binary assets live under `assets/sha256/<64-lowercase-hex-sha256>.<ext>`.
 - Only these formats are permitted:
   - **Fonts:** Static OpenType (`.otf`) and TrueType (`.ttf`) outline fonts only. Fonts MUST contain a valid Unicode `cmap` table and SHOULD be subsetted to used glyphs. Embedded `SVG` font tables are FORBIDDEN.
   - **Images:** PNG (`.png`, 8-bit/16-bit SDR) and JPEG (`.jpg`, 8-bit RGB or Grayscale baseline/progressive only; EXIF orientation MUST be pre-baked and ignored by readers; arithmetic-coded and CMYK JPEGs are FORBIDDEN).
+  - **Commercial Print CMYK Raster (`.cmyk`, optional when `color_space` is `"cmyk"`):** Lossless raw CMYK asset stored with ZIP `DEFLATE` compression: a 16-byte header (`"CMYK"` 4B ASCII magic, `uint32 width` LE, `uint32 height` LE, `uint8 bits_per_channel` (`8` or `16`), `uint8 reserved[3]` = `0`) followed by `width × height × 4 × (bits_per_channel / 8)` packed `C, M, Y, K` channel samples, interpreted using the mandatory embedded `.icc` profile.
   - **Color:** ICC v2/v4 profiles (`.icc`), mandatory when `color_space` is `"cmyk"`.
 
 ---
@@ -310,14 +311,17 @@ A signature signs the exact raw bytes of `integrity.json` (never an ambiguous by
 ```json
 {
   "alg": "ed25519",
+  "cert_chain": ["<optional-base64-der-x509-leaf>"],
   "created": "2026-12-28T11:05:00Z",
   "integrity_sha256": "<hex-sha256-of-integrity.json>",
   "public_key": "<base64-pubkey>",
   "signature": "<base64-signature>",
-  "signer": "Jane Doe <jane@example.com>"
+  "signer": "Jane Doe <jane@example.com>",
+  "timestamp_token": "<optional-base64-rfc3161-tst>"
 }
 ```
 - Algorithm-agile: `"ed25519"` is mandatory in v1.0; post-quantum algorithms (e.g., `"ml-dsa-65"`) MAY be added via `"alg"`.
+- Optional legal identity & non-repudiation fields: `"cert_chain"` (array of base64 DER X.509 certificates binding `public_key` to a CA/PKI identity) and `"timestamp_token"` (base64 RFC 3161 Time-Stamp Token over `integrity_sha256`). Minimal viewers MAY ignore these and verify the raw signature; enterprise verifiers validate the chain and timestamp.
 - Changing **any single byte** of any base file invalidates both `integrity.json` and all signatures—making incremental-update shadow attacks impossible.
 
 ### 11.3 Optional Confidentiality Wrapper (`.folio.enc` or Sealed Outer Envelope)
