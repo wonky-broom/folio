@@ -261,6 +261,11 @@ class FolioEngine:
         ]
         self._lib.folio_viewer_reorder_page.restype = ctypes.c_int
 
+        self._lib.folio_viewer_import_odt.argtypes = [
+            ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p
+        ]
+        self._lib.folio_viewer_import_odt.restype = ctypes.c_char_p
+
         self._lib.folio_viewer_last_error.argtypes = [ctypes.c_void_p]
         self._lib.folio_viewer_last_error.restype = ctypes.c_char_p
 
@@ -361,6 +366,12 @@ class FolioEngine:
 
     def reorder_page(self, from_idx: int, to_idx: int) -> bool:
         return bool(self._lib.folio_viewer_reorder_page(self._handle, int(from_idx), int(to_idx)))
+
+    def import_odt(self, odt_path: str, out_path: str) -> dict:
+        raw = self._lib.folio_viewer_import_odt(
+            self._handle, odt_path.encode("utf-8"), out_path.encode("utf-8")
+        )
+        return json.loads(raw.decode("utf-8"))
 
     def last_error(self) -> str:
         raw = self._lib.folio_viewer_last_error(self._handle)
@@ -556,6 +567,7 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
 
         actions_menu = Gio.Menu()
         sec_edit = Gio.Menu()
+        sec_edit.append("Import .odt Document…", "win.import-odt")
         sec_edit.append("Save Revision (Ctrl+S)", "win.save-rev")
         sec_edit.append("Save As…", "win.save-as")
         sec_edit.append("Add .folio (Attach or Merge)…", "win.add-folio")
@@ -1005,6 +1017,7 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
 
     def _register_actions(self):
         for name, cb in [
+            ("import-odt", lambda *_: self._on_import_odt()),
             ("save-rev", lambda *_: self._on_save_revision(save_as=False)),
             ("save-as", lambda *_: self._on_save_revision(save_as=True)),
             ("add-folio", lambda *_: self._on_add_folio()),
@@ -1045,9 +1058,41 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
 
     def _on_drop_file(self, _target, value, _x, _y):
         if isinstance(value, Gio.File) and value.get_path():
-            self.open_document(value.get_path())
+            path = value.get_path()
+            if path.lower().endswith(".odt"):
+                self._import_odt_path(path)
+            else:
+                self.open_document(path)
             return True
         return False
+
+    def _on_import_odt(self):
+        dlg = Gtk.FileChooserNative.new(
+            "Import OpenDocument Text (.odt)", self, Gtk.FileChooserAction.OPEN, "Import", "Cancel"
+        )
+        flt = Gtk.FileFilter()
+        flt.set_name("OpenDocument Text (*.odt)")
+        flt.add_pattern("*.odt")
+        dlg.add_filter(flt)
+
+        def on_resp(d, resp):
+            if resp == Gtk.ResponseType.ACCEPT and d.get_file() and d.get_file().get_path():
+                self._import_odt_path(d.get_file().get_path())
+            d.destroy()
+
+        dlg.connect("response", on_resp)
+        self._active_dialog = dlg
+        dlg.show()
+
+    def _import_odt_path(self, odt_path: str):
+        out_path = str(Path(odt_path).with_suffix(".folio"))
+        res = self.engine.import_odt(odt_path, out_path)
+        if not res.get("ok"):
+            self._show_message("ODT Import Failed", res.get("error", "Unknown error"), error=True)
+            return
+        self._apply_doc_info(res, out_path, keep_page=False)
+        self._set_status(f"Imported {os.path.basename(odt_path)} -> {os.path.basename(out_path)}")
+        GLib.idle_add(self._auto_fit_on_open)
 
     def _on_sidebar_drop_file(self, _target, value, _x, _y):
         if not self.doc_info:
@@ -1222,10 +1267,11 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
             "Open Folio Document", self, Gtk.FileChooserAction.OPEN, "Open", "Cancel"
         )
         flt = Gtk.FileFilter()
-        flt.set_name("Folio Documents (*.folio, *.folio.enc, *.enc)")
+        flt.set_name("Folio & ODT Documents (*.folio, *.folio.enc, *.enc, *.odt)")
         flt.add_pattern("*.folio")
         flt.add_pattern("*.folio.enc")
         flt.add_pattern("*.enc")
+        flt.add_pattern("*.odt")
         dialog.add_filter(flt)
         flt_all = Gtk.FileFilter()
         flt_all.set_name("All Files")
@@ -1349,6 +1395,9 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
             GLib.idle_add(lambda: (self.go_to_page(self.current_page), False)[1])
 
     def open_document(self, path: str, passphrase: str = ""):
+        if path.lower().endswith(".odt"):
+            self._import_odt_path(path)
+            return
         info = self.engine.open_file(path, passphrase)
         if not info.get("ok"):
             if info.get("needs_passphrase"):

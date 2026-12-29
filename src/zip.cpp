@@ -608,6 +608,9 @@ Result<ZipArchive> ZipArchive::read_bytes(const uint8_t* data, size_t len, const
         std::string name(reinterpret_cast<const char*>(data + pos + 46), name_len);
         pos += 46 + name_len + extra_len + comment_len;
 
+        if (limits.allow_directory_entries && !name.empty() && name.back() == '/' && uncomp_size == 0) {
+            continue;
+        }
         if (!is_valid_entry_path(name)) {
             return Result<ZipArchive>::failure("ZIP_PATH", "Invalid or unsafe entry path: " + name);
         }

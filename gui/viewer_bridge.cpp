@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "folio/crypto.hpp"
 #include "folio/folio.hpp"
+#include "folio/odt.hpp"
 #include "folio/render.hpp"
 #include "folio_markups_core.hpp"
 
@@ -622,6 +623,16 @@ int folio_viewer_reorder_page(void* handle, int from_idx, int to_idx) {
         for (auto& sp : spans) sp.page = remap_p(sp.page);
     }
     return 1;
+}
+
+const char* folio_viewer_import_odt(void* handle, const char* odt_path, const char* out_path) {
+    auto* s = static_cast<ViewerSession*>(handle);
+    if (!s || !odt_path || !out_path) return R"({"ok":false,"error":"Invalid arguments"})";
+    *s = ViewerSession{};
+    auto res = folio::import_odt_file(odt_path);
+    if (!res) return return_error(s, res.error().code + ": " + res.error().message);
+    s->doc = std::make_unique<folio::Document>(std::move(res.value()));
+    return save_and_refresh(s, out_path);
 }
 
 const char* folio_viewer_last_error(void* handle) {

@@ -30,6 +30,7 @@ struct ZipLimits {
     size_t max_entry_uncompressed = 256ull * 1024 * 1024;  // 256 MiB
     size_t max_total_uncompressed = 512ull * 1024 * 1024;  // 512 MiB
     size_t max_compression_ratio = 100;                    // 100:1 bomb guard (for entries >= 64 KiB)
+    bool allow_directory_entries = false;                  // False for strict .folio; true for .odt/.docx import
 };
 
 // Strict ISO/IEC 21320-1 (DCF) Archival ZIP Archive

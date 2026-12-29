@@ -2,6 +2,7 @@
 #include "folio/crypto.hpp"
 #include "folio/folio.hpp"
 #include "folio/markdown.hpp"
+#include "folio/odt.hpp"
 #include "folio/render.hpp"
 
 #include <ctime>
@@ -20,6 +21,7 @@ void print_usage() {
         << "  folio demo <out.folio>                           Create a valid v1.0 demo .folio file\n"
         << "  folio build [--fonts=subset|editable|full] <in.md> <out.folio> [author]\n"
         << "                                                   Compile Markdown into a multi-page .folio\n"
+        << "  folio import <in.odt> <out.folio> [author]       Convert OpenDocument (.odt) into a valid .folio\n"
         << "  folio validate [--json] <file.folio>             Validate ZIP, integrity, signatures, parity & visibility\n"
         << "  folio inspect [--json] <file.folio>              Display manifest metadata, pages, layers, signatures & SHA-256\n"
         << "  folio text <file.folio>                          Extract clean UTF-8 plain text from semantic.json\n"
@@ -96,6 +98,27 @@ int main(int argc, char** argv) {
                   << doc.index.nodes.size() << " indexed node(s), fonts="
                   << (doc.manifest.font_embedding ? *doc.manifest.font_embedding : "subset") << ")\n"
                   << "  integrity sha256: " << doc.integrity_sha256 << "\n";
+        return 0;
+    }
+
+    if (cmd == "import" && argc >= 4) {
+        folio::OdtOptions opts;
+        opts.created = now_utc_iso();
+        if (argc >= 5) opts.author = argv[4];
+        auto doc_res = folio::import_odt_file(argv[2], opts);
+        if (!doc_res) {
+            std::cerr << "Error [" << doc_res.error().code << "]: " << doc_res.error().message << "\n";
+            return 1;
+        }
+        auto st = doc_res.value().save_file(argv[3]);
+        if (!st) {
+            std::cerr << "Error [" << st.error().code << "]: " << st.error().message << "\n";
+            return 1;
+        }
+        std::cout << "Imported " << argv[2] << " -> " << argv[3]
+                  << " (" << doc_res.value().pages.size() << " page(s), "
+                  << doc_res.value().index.nodes.size() << " indexed node(s))\n"
+                  << "  integrity sha256: " << doc_res.value().integrity_sha256 << "\n";
         return 0;
     }
 
