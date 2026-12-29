@@ -1,6 +1,7 @@
 # The Folio Document Standard (`.folio`) — v1.0-rc1 Specification
 
 **Status:** Release Candidate 1 (`1.0-rc1`)  
+**Original Author / Editor:** Robert Zamperoni  
 **Specification License:** Community Specification License 1.0 (see [`SPEC-LICENSE.md`](./SPEC-LICENSE.md))  
 **Media Type:** `application/vnd.folio+zip`  
 **File Extension:** `.folio` (encrypted envelope: `.folio.enc`)  
