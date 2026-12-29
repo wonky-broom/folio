@@ -2,6 +2,10 @@
 
 **An ageless, dual-layer, AI-ready, tamper-evident archival document standard — and its zero-dependency C++20 reference library (`libfolio`).**
 
+### Why Folio Was Made
+
+Folio started out of practical frustration: while building a PDF writer for my business, I kept fighting decades of legacy PDF quirks — and noticed that AI agents didn't play nicely with regular PDFs either (broken text extraction, mangled tables, and hidden-text headaches). Rather than keep patching around a 1993 format, I decided to take the good parts of PDF (exact, self-contained visual fidelity and printability), overhaul everything underneath, and create a new document format that is **agent-native, portable, and modernised**.
+
 Folio is a clean-room replacement for PDF built for 100-year longevity, zero executable attack surface, pixel-identical printing, native CAD/engineering layers, and effortless human & AI-agent readability.
 
 ---
