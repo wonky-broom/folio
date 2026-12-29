@@ -300,21 +300,40 @@ struct LayoutEngine {
         }
         if (tokens.empty()) return;
 
-        // Group tokens into wrapped lines
+        // Group tokens into wrapped lines (keeping adjacent non-spaced tokens like `code`) together)
         double max_w = content_w - indent_mm;
         std::vector<std::vector<WordTok>> wrapped;
         wrapped.emplace_back();
         double line_w = 0.0;
         double sp_w = metrics.measure_mm("f_body", font_mm, " ");
-        for (const auto& tk : tokens) {
-            double add_w = (wrapped.back().empty() ? 0.0 : (tk.leading_space ? sp_w : 0.0)) + tk.width_mm;
-            if (!wrapped.back().empty() && tk.leading_space && line_w + add_w > max_w) {
+        for (size_t i = 0; i < tokens.size(); ) {
+            size_t j = i + 1;
+            double cluster_w = tokens[i].width_mm;
+            while (j < tokens.size() && !tokens[j].leading_space) {
+                cluster_w += tokens[j].width_mm;
+                ++j;
+            }
+            double lead_w = (!wrapped.back().empty() && tokens[i].leading_space) ? sp_w : 0.0;
+            if (!wrapped.back().empty() && line_w + lead_w + cluster_w > max_w) {
                 wrapped.emplace_back();
                 line_w = 0.0;
-                add_w = tk.width_mm;
+                lead_w = 0.0;
             }
-            wrapped.back().push_back(tk);
-            line_w += add_w;
+            for (size_t k = i; k < j; ++k) {
+                double tk_lead = (k == i) ? lead_w : 0.0;
+                if (!wrapped.back().empty() && line_w + tk_lead + tokens[k].width_mm > max_w) {
+                    // Last-resort break if an oversized cluster would still overflow the right page edge
+                    if (opts.margin_mm + indent_mm + line_w + tk_lead + tokens[k].width_mm >
+                        opts.page_width_mm - 2.0) {
+                        wrapped.emplace_back();
+                        line_w = 0.0;
+                        tk_lead = 0.0;
+                    }
+                }
+                wrapped.back().push_back(tokens[k]);
+                line_w += tk_lead + tokens[k].width_mm;
+            }
+            i = j;
         }
 
         double line_h = font_mm * 1.48;
@@ -409,9 +428,61 @@ struct LayoutEngine {
     }
 
     void draw_code_block(const std::string& node_id, const std::string& code) {
-        auto code_lines = split_lines(code);
-        double font_mm = 3.1;
-        double line_h = font_mm * 1.42;
+        auto raw_lines = split_lines(code);
+        double base_font_mm = 3.1;
+        double max_code_w = content_w - 5.0;  // 2.5 mm left + 2.5 mm right padding
+
+        // Wrap long code lines at whitespace boundaries so they stay inside the code box
+        // while preserving exact normalized semantic-visual text parity.
+        struct VisualCodeLine {
+            std::string text;
+            double font_mm;
+        };
+        std::vector<VisualCodeLine> vis_lines;
+        for (const auto& ln : raw_lines) {
+            if (ln.empty() || metrics.measure_mm("f_mono", base_font_mm, ln) <= max_code_w) {
+                vis_lines.push_back({ln, base_font_mm});
+                continue;
+            }
+            size_t pos = 0;
+            while (pos < ln.size()) {
+                std::string_view rem(ln.data() + pos, ln.size() - pos);
+                if (metrics.measure_mm("f_mono", base_font_mm, rem) <= max_code_w) {
+                    vis_lines.push_back({std::string(rem), base_font_mm});
+                    break;
+                }
+                // Find the rightmost space in `rem` where the prefix fits within max_code_w
+                size_t best_sp = std::string::npos;
+                for (size_t k = 0; k < rem.size(); ++k) {
+                    if (rem[k] == ' ' && k > 0) {
+                        if (metrics.measure_mm("f_mono", base_font_mm, rem.substr(0, k)) <= max_code_w) {
+                            best_sp = k;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if (best_sp != std::string::npos) {
+                    vis_lines.push_back({std::string(rem.substr(0, best_sp)), base_font_mm});
+                    pos += best_sp;
+                    while (pos < ln.size() && ln[pos] == ' ') ++pos;
+                } else {
+                    // Single unspaced token wider than max_code_w: take up to next space and scale font down
+                    size_t next_sp = rem.find(' ');
+                    std::string_view chunk = (next_sp == std::string::npos) ? rem : rem.substr(0, next_sp);
+                    double w = metrics.measure_mm("f_mono", base_font_mm, chunk);
+                    double scaled = (w > max_code_w && w > 0.0)
+                                        ? std::max(kMinVisibleFontMm + 0.3, base_font_mm * (max_code_w / w))
+                                        : base_font_mm;
+                    vis_lines.push_back({std::string(chunk), scaled});
+                    if (next_sp == std::string::npos) break;
+                    pos += next_sp;
+                    while (pos < ln.size() && ln[pos] == ' ') ++pos;
+                }
+            }
+        }
+
+        double line_h = base_font_mm * 1.42;
         ensure_space(line_h + 2.0);
         int span_page = cur_page;
         double span_y0 = cur_y;
@@ -425,7 +496,7 @@ struct LayoutEngine {
             }
         };
 
-        for (const auto& ln : code_lines) {
+        for (const auto& vln : vis_lines) {
             if (cur_y + line_h > opts.page_height_mm - opts.margin_mm) {
                 flush_span();
                 new_page();
@@ -440,11 +511,11 @@ struct LayoutEngine {
             page.ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "", {opts.margin_mm, cur_y, content_w, line_h}, {}});
             page.ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
 
-            if (!ln.empty()) {
+            if (!vln.text.empty()) {
                 page.ops.push_back(FpgOp{FpgOpKind::Node, 0, node_id, "", {}, {}});
-                page.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_mono", "", {font_mm}, {}});
+                page.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_mono", "", {vln.font_mm}, {}});
                 page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.14, 0.16, 0.22, 1.0}, {}});
-                page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", ln, {opts.margin_mm + 2.5, cur_y + font_mm}, {}});
+                page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", vln.text, {opts.margin_mm + 2.5, cur_y + vln.font_mm}, {}});
             }
             cur_y += line_h;
             span_y1 = cur_y;
@@ -653,6 +724,14 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
             SemanticNode tbl;
             tbl.id = gen_id();
             tbl.type = "table";
+
+            // Collect all rows first so we can size columns proportionally and wrap cell text
+            struct RawRow {
+                bool is_header = false;
+                std::vector<std::string> cells;
+            };
+            std::vector<RawRow> raw_rows;
+            size_t max_cols = 0;
             bool first_row = true;
             while (i < lines.size()) {
                 std::string rt = trim(lines[i]);
@@ -668,50 +747,184 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
                     ++i;
                     continue;
                 }
-                SemanticNode tr;
-                tr.id = gen_id();
-                tr.type = "tr";
-                std::vector<std::string> cells;
+                RawRow rr;
+                rr.is_header = first_row;
                 size_t p = 1;
                 while (p < rt.size()) {
                     size_t bar = rt.find('|', p);
                     if (bar == std::string::npos) break;
-                    cells.push_back(trim(rt.substr(p, bar - p)));
+                    rr.cells.push_back(trim(rt.substr(p, bar - p)));
                     p = bar + 1;
                 }
-                double col_w = cells.empty() ? layout.content_w : (layout.content_w / double(cells.size()));
-                layout.ensure_space(6.5);
-                double row_y = layout.cur_y;
-                if (first_row) {
-                    auto& page = doc.pages.back();
-                    page.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "bg", "", {}, {}});
-                    page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.93, 0.94, 0.96, 1.0}, {}});
-                    page.ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
-                    page.ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "", {opts.margin_mm, row_y, layout.content_w, 5.8}, {}});
-                    page.ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
-                }
-                for (size_t c = 0; c < cells.size(); ++c) {
-                    auto cruns = parse_inline(cells[c], first_row ? "f_bold" : "f_body");
-                    std::string plain = strip_inline_text(cruns);
-                    std::string cid = gen_id();
-                    SemanticNode cell;
-                    cell.id = cid;
-                    cell.type = first_row ? "th" : "td";
-                    cell.text = plain;
-                    tr.children.push_back(std::move(cell));
-
-                    double cx = opts.margin_mm + double(c) * col_w;
-                    auto& page = doc.pages.back();
-                    page.ops.push_back(FpgOp{FpgOpKind::Node, 0, cid, "", {}, {}});
-                    page.ops.push_back(FpgOp{FpgOpKind::Font, 0, first_row ? "f_bold" : "f_body", "", {3.4}, {}});
-                    page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.10, 0.10, 0.12, 1.0}, {}});
-                    page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", plain, {cx + 1.2, row_y + 3.9}, {}});
-                    doc.index.nodes[cid].push_back(NodeSpan{layout.cur_page, cx, row_y, col_w, 5.8});
-                }
-                layout.cur_y += 6.0;
-                tbl.children.push_back(std::move(tr));
+                if (rr.cells.size() > max_cols) max_cols = rr.cells.size();
+                raw_rows.push_back(std::move(rr));
                 first_row = false;
                 ++i;
+            }
+
+            if (max_cols > 0) {
+                double cell_font_mm = 3.2;
+                double cell_line_h = cell_font_mm * 1.42;
+                double cell_pad_x = 1.6;
+                double cell_pad_y = 1.4;
+
+                // Measure natural max width per column
+                std::vector<double> col_nat(max_cols, 12.0);
+                for (const auto& rr : raw_rows) {
+                    const char* fid = rr.is_header ? "f_bold" : "f_body";
+                    for (size_t c = 0; c < rr.cells.size(); ++c) {
+                        std::string plain = strip_inline_text(parse_inline(rr.cells[c], fid));
+                        double w = layout.metrics.measure_mm(fid, cell_font_mm, plain) + 2.0 * cell_pad_x + 2.0;
+                        if (w > col_nat[c]) col_nat[c] = w;
+                    }
+                }
+
+                // Allocate column widths proportionally to natural width (with min/max clamps)
+                std::vector<double> col_w(max_cols, layout.content_w / double(max_cols));
+                double sum_nat = 0.0;
+                for (double w : col_nat) sum_nat += w;
+                if (sum_nat <= layout.content_w) {
+                    // All columns fit naturally: distribute leftover space proportionally
+                    double extra = layout.content_w - sum_nat;
+                    for (size_t c = 0; c < max_cols; ++c) {
+                        col_w[c] = col_nat[c] + extra * (col_nat[c] / sum_nat);
+                    }
+                } else {
+                    // Keep narrow columns at natural width and share remaining space among wide columns
+                    double min_col = std::min(16.0, layout.content_w / double(max_cols));
+                    std::vector<bool> fixed(max_cols, false);
+                    double remaining_w = layout.content_w;
+                    int unfixed = int(max_cols);
+                    bool changed = true;
+                    while (changed && unfixed > 0) {
+                        changed = false;
+                        double share = remaining_w / double(unfixed);
+                        for (size_t c = 0; c < max_cols; ++c) {
+                            if (!fixed[c] && col_nat[c] <= share) {
+                                col_w[c] = std::max(min_col, col_nat[c]);
+                                remaining_w -= col_w[c];
+                                fixed[c] = true;
+                                --unfixed;
+                                changed = true;
+                            }
+                        }
+                    }
+                    if (unfixed > 0) {
+                        double wide_sum = 0.0;
+                        for (size_t c = 0; c < max_cols; ++c) {
+                            if (!fixed[c]) wide_sum += col_nat[c];
+                        }
+                        for (size_t c = 0; c < max_cols; ++c) {
+                            if (!fixed[c]) {
+                                col_w[c] = std::max(min_col, remaining_w * (col_nat[c] / wide_sum));
+                            }
+                        }
+                    }
+                    // Normalize exact sum to content_w
+                    double tot = 0.0;
+                    for (double w : col_w) tot += w;
+                    if (tot > 0.0) {
+                        for (double& w : col_w) w *= (layout.content_w / tot);
+                    }
+                }
+
+                // Helper to wrap cell text at whitespace boundaries (preserving semantic-visual parity)
+                auto wrap_cell = [&](const std::string& text, const char* fid, double max_w) {
+                    std::vector<std::string> out;
+                    if (text.empty()) return out;
+                    std::vector<std::string> words;
+                    size_t pos = 0;
+                    while (pos < text.size()) {
+                        while (pos < text.size() && text[pos] == ' ') ++pos;
+                        if (pos >= text.size()) break;
+                        size_t st = pos;
+                        while (pos < text.size() && text[pos] != ' ') ++pos;
+                        words.push_back(text.substr(st, pos - st));
+                    }
+                    std::string cur;
+                    for (const auto& w : words) {
+                        std::string cand = cur.empty() ? w : (cur + " " + w);
+                        if (!cur.empty() && layout.metrics.measure_mm(fid, cell_font_mm, cand) > max_w) {
+                            out.push_back(std::move(cur));
+                            cur = w;
+                        } else {
+                            cur = std::move(cand);
+                        }
+                    }
+                    if (!cur.empty()) out.push_back(std::move(cur));
+                    return out;
+                };
+
+                for (const auto& rr : raw_rows) {
+                    SemanticNode tr;
+                    tr.id = gen_id();
+                    tr.type = "tr";
+                    const char* fid = rr.is_header ? "f_bold" : "f_body";
+
+                    std::vector<std::string> plains(rr.cells.size());
+                    std::vector<std::vector<std::string>> wrapped_cells(rr.cells.size());
+                    size_t max_lines = 1;
+                    for (size_t c = 0; c < rr.cells.size(); ++c) {
+                        plains[c] = strip_inline_text(parse_inline(rr.cells[c], fid));
+                        wrapped_cells[c] = wrap_cell(plains[c], fid, std::max(8.0, col_w[c] - 2.0 * cell_pad_x));
+                        if (wrapped_cells[c].size() > max_lines) max_lines = wrapped_cells[c].size();
+                    }
+
+                    double row_h = double(max_lines) * cell_line_h + 2.0 * cell_pad_y;
+                    layout.ensure_space(row_h);
+                    double row_y = layout.cur_y;
+
+                    if (rr.is_header) {
+                        auto& page = doc.pages.back();
+                        page.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "bg", "", {}, {}});
+                        page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.93, 0.94, 0.96, 1.0}, {}});
+                        page.ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
+                        page.ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "", {opts.margin_mm, row_y, layout.content_w, row_h}, {}});
+                        page.ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
+                    }
+
+                    double cx = opts.margin_mm;
+                    for (size_t c = 0; c < rr.cells.size(); ++c) {
+                        std::string cid = gen_id();
+                        SemanticNode cell;
+                        cell.id = cid;
+                        cell.type = rr.is_header ? "th" : "td";
+                        cell.text = plains[c];
+                        tr.children.push_back(std::move(cell));
+
+                        auto& page = doc.pages.back();
+                        double ty = row_y + cell_pad_y + cell_font_mm;
+                        for (const auto& ln : wrapped_cells[c]) {
+                            double w = layout.metrics.measure_mm(fid, cell_font_mm, ln);
+                            double max_cw = std::max(8.0, col_w[c] - 2.0 * cell_pad_x);
+                            double fsz = (w > max_cw && w > 0.0)
+                                             ? std::max(kMinVisibleFontMm + 0.3, cell_font_mm * (max_cw / w))
+                                             : cell_font_mm;
+                            page.ops.push_back(FpgOp{FpgOpKind::Node, 0, cid, "", {}, {}});
+                            page.ops.push_back(FpgOp{FpgOpKind::Font, 0, fid, "", {fsz}, {}});
+                            page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.10, 0.10, 0.12, 1.0}, {}});
+                            page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", ln, {cx + cell_pad_x, ty}, {}});
+                            ty += cell_line_h;
+                        }
+                        doc.index.nodes[cid].push_back(NodeSpan{layout.cur_page, cx, row_y, col_w[c], row_h});
+                        cx += col_w[c];
+                    }
+
+                    // Subtle row divider
+                    {
+                        auto& page = doc.pages.back();
+                        page.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "rule", "", {}, {}});
+                        page.ops.push_back(FpgOp{FpgOpKind::Stroke, 0, "", "", {0.86, 0.87, 0.90, 1.0}, {}});
+                        page.ops.push_back(FpgOp{FpgOpKind::LineWidth, 0, "", "", {0.2}, {}});
+                        page.ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
+                        page.ops.push_back(FpgOp{FpgOpKind::MoveTo, 0, "", "", {opts.margin_mm, row_y + row_h}, {}});
+                        page.ops.push_back(FpgOp{FpgOpKind::LineTo, 0, "", "", {opts.margin_mm + layout.content_w, row_y + row_h}, {}});
+                        page.ops.push_back(FpgOp{FpgOpKind::DoStroke, 0, "", "", {}, {}});
+                    }
+
+                    layout.cur_y += row_h;
+                    tbl.children.push_back(std::move(tr));
+                }
             }
             doc.semantic.children.push_back(std::move(tbl));
             layout.cur_y += 2.5;

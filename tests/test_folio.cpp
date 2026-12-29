@@ -502,6 +502,25 @@ void test_font_embed_modes() {
           "Editable and Full font-embedded archives pass v1.0 conformance validation");
 }
 
+void test_markdown_wrap_and_code_bounds() {
+    std::string md =
+        "# Wrap & Bounds Regression\n\n"
+        "- A bullet item with several words leading up to an inline code token near the right margin "
+        "such as (`manifest.supersedes`) followed by more text and (`0.0..1.0`).\n\n"
+        "```\n"
+        "├── integrity.json               # Catch-all SHA-256 manifest of all files except itself & signatures/\n"
+        "└── super_long_unspaced_identifier_without_any_whitespace_0123456789_abcdefghijklmnopqrstuvwxyz_end\n"
+        "```\n\n"
+        "| Offset | Size | Field | Description |\n"
+        "|---|---|---|---|\n"
+        "| 9 | 4 | argon2_kib | Little-endian uint32 Argon2id memory cost in KiB (readers MUST enforce safe bounds 8..1048576, writers SHOULD use >= 65536) |\n";
+    auto doc = compile_markdown(md);
+    auto bytes = doc.save_bytes();
+    check(bytes.ok(), "Markdown wrap & code bounds doc saves cleanly");
+    auto rep = Document::validate_bytes(bytes.value().data(), bytes.value().size());
+    check(rep.valid(), "Markdown wrap & code bounds doc passes full v1.0 validation with 0 errors");
+}
+
 }  // namespace
 
 int main() {
@@ -518,6 +537,7 @@ int main() {
     test_forms_and_formulas();
     test_nfc_and_binary_asset_guards();
     test_font_embed_modes();
+    test_markdown_wrap_and_code_bounds();
 
     std::cout << "All " << g_passed << " Folio v1.0 conformance checks PASSED!\n";
     return 0;
