@@ -50,6 +50,21 @@ public:
     // (Spec Section 10.2). Clears existing signatures so the document must be re-signed.
     Status redact_node(const std::string& node_id);
 
+    // Character-level surgical redaction over an exact millimeter rectangle on page_1idx.
+    // Removes only glyphs intersecting [x0..x1, y0..y1], re-syncs semantic.json parity,
+    // burns an opaque black #artifact bar, purges data/source.md, and clears signatures.
+    Status redact_rect(int page_1idx,
+                       double x0_mm, double y0_mm,
+                       double x1_mm, double y1_mm,
+                       size_t* out_chars_redacted = nullptr);
+
+    // Character-level surgical redaction of every occurrence of `needle` across all pages.
+    // Splits text ops around each match, burns opaque black bars over exact character spans,
+    // re-syncs semantic.json parity, purges data/source.md, and clears signatures.
+    Status redact_text(const std::string& needle,
+                       bool case_insensitive = true,
+                       size_t* out_hits = nullptr);
+
     // Build canonical integrity.json and serialize to ISO/IEC 21320-1 .folio ZIP
     Result<std::vector<uint8_t>> save_bytes();
     Status save_file(const std::string& path);

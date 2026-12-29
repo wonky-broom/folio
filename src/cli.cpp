@@ -27,7 +27,8 @@ void print_usage() {
         << "  folio render <file.folio> <out_prefix> [dpi]     Rasterize pages to <out_prefix>-0001.png (default 150 DPI)\n"
         << "  folio raster <file.folio> <out.pwg> [dpi]        Export PWG 5102.4 Raster for IPP printing (default 300 DPI)\n"
         << "  folio encrypt <in.folio> <out.folio.enc> <pass>  Wrap .folio in Argon2id + XChaCha20-Poly1305 envelope\n"
-        << "  folio decrypt <in.folio.enc> <out.folio> <pass>  Decrypt a .folio.enc envelope\n";
+        << "  folio decrypt <in.folio.enc> <out.folio> <pass>  Decrypt a .folio.enc envelope\n"
+        << "  folio redact-text <in.folio> <text> <out.folio>  Surgically redact all occurrences of <text> (SPEC 10.2)\n";
 }
 
 std::string now_utc_iso() {
@@ -348,6 +349,27 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::cout << "Decrypted " << argv[2] << " -> " << argv[3] << "\n";
+        return 0;
+    }
+
+    if (cmd == "redact-text" && argc >= 5) {
+        auto res = folio::Document::load_file(argv[2]);
+        if (!res) {
+            std::cerr << "Error [" << res.error().code << "]: " << res.error().message << "\n";
+            return 1;
+        }
+        size_t hits = 0;
+        auto st = res.value().redact_text(argv[3], true, &hits);
+        if (!st) {
+            std::cerr << "Error [" << st.error().code << "]: " << st.error().message << "\n";
+            return 1;
+        }
+        auto sv = res.value().save_file(argv[4]);
+        if (!sv) {
+            std::cerr << "Error [" << sv.error().code << "]: " << sv.error().message << "\n";
+            return 1;
+        }
+        std::cout << "Redacted " << hits << " occurrence(s) of \"" << argv[3] << "\" -> " << argv[4] << "\n";
         return 0;
     }
 

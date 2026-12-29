@@ -439,14 +439,31 @@ void test_nfc_and_binary_asset_guards() {
     check(img_all.ok() && img_no_elec.ok() && img_all.value().rgba != img_no_elec.value().rgba,
           "render_page() respects hidden_layers filter for #layer directives");
 
-    // Destructive redaction helper purges text from semantic.json & .fpg and validates cleanly
+    // Destructive redaction helpers: surgical redact_text & redact_rect preserve surrounding text & parity
     auto doc_red = Document::create_demo();
-    check(doc_red.redact_node("n2").ok(), "redact_node() succeeds on target node");
-    check(doc_red.extract_text().find("self-contained") == std::string::npos,
-          "redact_node() destructively purges redacted text from semantic.json");
+    doc_red.data_files["data/source.md"] = {'s', 'e', 'c', 'r', 'e', 't'};
+    size_t red_hits = 0;
+    check(doc_red.redact_text("verified", true, &red_hits).ok() && red_hits == 1,
+          "redact_text() finds and surgically redacts target phrase");
+    check(doc_red.extract_text().find("verified") == std::string::npos &&
+              doc_red.extract_text().find("semantic node") != std::string::npos &&
+              doc_red.data_files.count("data/source.md") == 0,
+          "redact_text() removes only target phrase, preserves rest of sentence, and purges data/source.md");
     auto red_bytes = doc_red.save_bytes();
     check(red_bytes.ok() && Document::validate_bytes(red_bytes.value().data(), red_bytes.value().size()).valid(),
-          "destructively redacted document validates cleanly");
+          "surgically redacted document passes full v1.0 parity & conformance validation");
+
+    auto doc_rect = Document::create_demo();
+    size_t chars_cut = 0;
+    // Heading "Folio v1.0 Reference Document" sits at x=20, y=30, size=7mm; redact only first ~18mm ("Folio")
+    check(doc_rect.redact_rect(1, 19.0, 22.0, 38.0, 32.0, &chars_cut).ok() && chars_cut > 0,
+          "redact_rect() surgically cuts characters intersecting box");
+    check(doc_rect.extract_text().find("Reference Document") != std::string::npos &&
+              doc_rect.extract_text().find("Folio") == std::string::npos,
+          "redact_rect() preserves untouched words in the same heading");
+    auto rr_bytes = doc_rect.save_bytes();
+    check(rr_bytes.ok() && Document::validate_bytes(rr_bytes.value().data(), rr_bytes.value().size()).valid(),
+          "redact_rect() output passes full v1.0 parity & conformance validation");
 }
 
 }  // namespace

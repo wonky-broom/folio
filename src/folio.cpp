@@ -1,7 +1,10 @@
 #include "folio/folio.hpp"
 #include "folio/ttf_subset.hpp"
 
+#include "stb_truetype.h"
+
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <set>
 #include <sstream>
@@ -929,7 +932,283 @@ Status Document::redact_node(const std::string& node_id) {
         }
         pg.ops = std::move(kept);
     }
+    data_files.erase("data/source.md");  // Never leak redacted text via embedded source
     signatures.clear();  // Redaction produces a new unsigned revision
+    return Status::success();
+}
+
+namespace {
+
+struct CharBox {
+    size_t b0 = 0;
+    size_t b1 = 0;
+    double x0 = 0.0;
+    double x1 = 0.0;
+};
+
+std::vector<CharBox> measure_text_chars_mm(const Document& doc,
+                                           const std::string& font_id,
+                                           double size_mm,
+                                           double start_x,
+                                           const std::string& utf8) {
+    std::vector<CharBox> out;
+    stbtt_fontinfo fi{};
+    bool has_font = false;
+    float scale = 0.0f;
+    auto fit = doc.manifest.fonts.find(font_id);
+    if (fit != doc.manifest.fonts.end()) {
+        auto ait = doc.assets.find(fit->second.asset);
+        if (ait != doc.assets.end() && ait->second.size() >= 16 &&
+            stbtt_InitFont(&fi, ait->second.data(), 0)) {
+            has_font = true;
+            scale = stbtt_ScaleForMappingEmToPixels(&fi, static_cast<float>(size_mm));
+        }
+    }
+
+    double pen = start_x;
+    size_t pos = 0;
+    int prev_gid = 0;
+    while (pos < utf8.size()) {
+        size_t b0 = pos;
+        unsigned char c = static_cast<unsigned char>(utf8[pos++]);
+        uint32_t cp = 0;
+        if (c < 0x80) cp = c;
+        else if ((c & 0xE0) == 0xC0 && pos < utf8.size())
+            cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(utf8[pos++]) & 0x3F);
+        else if ((c & 0xF0) == 0xE0 && pos + 1 < utf8.size()) {
+            cp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(utf8[pos]) & 0x3F) << 6) |
+                 (static_cast<unsigned char>(utf8[pos + 1]) & 0x3F);
+            pos += 2;
+        } else if ((c & 0xF8) == 0xF0 && pos + 2 < utf8.size()) {
+            cp = ((c & 0x07) << 18) | ((static_cast<unsigned char>(utf8[pos]) & 0x3F) << 12) |
+                 ((static_cast<unsigned char>(utf8[pos + 1]) & 0x3F) << 6) |
+                 (static_cast<unsigned char>(utf8[pos + 2]) & 0x3F);
+            pos += 3;
+        } else cp = 0xFFFD;
+        size_t b1 = pos;
+
+        double adv_mm = size_mm * 0.50;
+        if (has_font) {
+            int gid = stbtt_FindGlyphIndex(&fi, int(cp));
+            if (prev_gid != 0) pen += double(stbtt_GetGlyphKernAdvance(&fi, prev_gid, gid)) * double(scale);
+            int adv = 0, lsb = 0;
+            stbtt_GetGlyphHMetrics(&fi, gid, &adv, &lsb);
+            adv_mm = double(adv) * double(scale);
+            prev_gid = gid;
+        }
+        out.push_back(CharBox{b0, b1, pen, pen + adv_mm});
+        pen += adv_mm;
+    }
+    return out;
+}
+
+void update_semantic_text_from_map(SemanticNode& n,
+                                   const std::set<std::string>& touched,
+                                   const std::map<std::string, std::string>& vis_map) {
+    if (touched.count(n.id) > 0 && n.type != "math") {
+        auto it = vis_map.find(n.id);
+        if (it == vis_map.end() || it->second.empty()) {
+            n.text.reset();
+        } else {
+            n.text = it->second;
+        }
+    }
+    for (auto& c : n.children) update_semantic_text_from_map(c, touched, vis_map);
+}
+
+void resync_touched_semantic_nodes(Document& doc, const std::set<std::string>& touched) {
+    if (touched.empty()) return;
+    std::map<std::string, std::string> vis_map;
+    for (size_t i = 0; i < doc.pages.size() && i < doc.manifest.pages.size(); ++i) {
+        auto audit = audit_fpg_page(doc.pages[i], int(i + 1),
+                                    doc.manifest.pages[i].width, doc.manifest.pages[i].height, doc.manifest);
+        for (const auto& [nid, txt] : audit.node_texts) {
+            if (touched.count(nid) == 0) continue;
+            auto& acc = vis_map[nid];
+            if (!acc.empty()) acc.push_back(' ');
+            acc += txt;
+        }
+    }
+    update_semantic_text_from_map(doc.semantic, touched, vis_map);
+    for (const auto& nid : touched) {
+        if (vis_map.find(nid) == vis_map.end() || vis_map[nid].empty()) {
+            doc.index.nodes.erase(nid);
+        }
+    }
+}
+
+void append_black_bar(std::vector<FpgOp>& ops, double x, double y, double w, double h) {
+    if (w <= 0.0 || h <= 0.0) return;
+    ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "bg", "", {}, {}});
+    ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.0, 0.0, 0.0, 1.0}, {}});
+    ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
+    ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "", {x, y, w, h}, {}});
+    ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
+}
+
+void emit_surviving_text_runs(std::vector<FpgOp>& dst,
+                              const FpgOp& orig_op,
+                              const std::vector<CharBox>& boxes,
+                              const std::vector<bool>& kill) {
+    size_t i = 0;
+    while (i < boxes.size()) {
+        while (i < boxes.size() && kill[i]) ++i;
+        if (i >= boxes.size()) break;
+        size_t j = i;
+        while (j < boxes.size() && !kill[j]) ++j;
+        // Trim leading/trailing ASCII spaces from surviving split fragments
+        size_t s = i, e = j;
+        while (s < e && boxes[s].b1 - boxes[s].b0 == 1 && orig_op.text_arg[boxes[s].b0] == ' ') ++s;
+        while (e > s && boxes[e - 1].b1 - boxes[e - 1].b0 == 1 && orig_op.text_arg[boxes[e - 1].b0] == ' ') --e;
+        if (s < e) {
+            FpgOp kept_op = orig_op;
+            kept_op.nums[0] = boxes[s].x0;
+            kept_op.text_arg = orig_op.text_arg.substr(boxes[s].b0, boxes[e - 1].b1 - boxes[s].b0);
+            dst.push_back(std::move(kept_op));
+        }
+        i = j;
+    }
+}
+
+}  // namespace
+
+Status Document::redact_rect(int page_1idx,
+                             double x0_mm, double y0_mm,
+                             double x1_mm, double y1_mm,
+                             size_t* out_chars_redacted) {
+    if (out_chars_redacted) *out_chars_redacted = 0;
+    if (page_1idx < 1 || size_t(page_1idx) > pages.size()) {
+        return Status::failure("REDACT_PAGE", "Page out of range for redaction");
+    }
+    double rx0 = std::min(x0_mm, x1_mm), ry0 = std::min(y0_mm, y1_mm);
+    double rx1 = std::max(x0_mm, x1_mm), ry1 = std::max(y0_mm, y1_mm);
+
+    auto& pg = pages[size_t(page_1idx - 1)];
+    std::vector<FpgOp> new_ops;
+    new_ops.reserve(pg.ops.size() + 16);
+    std::set<std::string> touched_nodes;
+    std::string cur_node;
+    std::string cur_font;
+    double cur_size = 3.5;
+    size_t killed_chars = 0;
+
+    for (const auto& op : pg.ops) {
+        if (op.kind == FpgOpKind::Node) {
+            cur_node = op.str_arg;
+            new_ops.push_back(op);
+            continue;
+        }
+        if (op.kind == FpgOpKind::Artifact) {
+            cur_node.clear();
+            new_ops.push_back(op);
+            continue;
+        }
+        if (op.kind == FpgOpKind::Font) {
+            cur_font = op.str_arg;
+            cur_size = op.nums[0];
+            new_ops.push_back(op);
+            continue;
+        }
+        if (op.kind == FpgOpKind::Text && !op.text_arg.empty()) {
+            double ty0 = op.nums[1] - cur_size * 0.85;
+            double ty1 = op.nums[1] + cur_size * 0.22;
+            if (ty1 > ry0 && ty0 < ry1) {
+                auto boxes = measure_text_chars_mm(*this, cur_font, cur_size, op.nums[0], op.text_arg);
+                std::vector<bool> kill(boxes.size(), false);
+                bool any_hit = false;
+                for (size_t i = 0; i < boxes.size(); ++i) {
+                    if (boxes[i].x1 > rx0 && boxes[i].x0 < rx1) {
+                        kill[i] = true;
+                        any_hit = true;
+                        ++killed_chars;
+                    }
+                }
+                if (any_hit) {
+                    if (!cur_node.empty()) touched_nodes.insert(cur_node);
+                    emit_surviving_text_runs(new_ops, op, boxes, kill);
+                    continue;
+                }
+            }
+        }
+        new_ops.push_back(op);
+    }
+
+    append_black_bar(new_ops, rx0, ry0, rx1 - rx0, ry1 - ry0);
+    pg.ops = std::move(new_ops);
+    resync_touched_semantic_nodes(*this, touched_nodes);
+    data_files.erase("data/source.md");  // Mandatory SPEC 10.2: never leak redacted text via embedded source
+    signatures.clear();
+    if (out_chars_redacted) *out_chars_redacted = killed_chars;
+    return Status::success();
+}
+
+Status Document::redact_text(const std::string& needle,
+                             bool case_insensitive,
+                             size_t* out_hits) {
+    if (out_hits) *out_hits = 0;
+    if (needle.empty()) return Status::failure("REDACT_TEXT", "Redaction search term must not be empty");
+
+    auto norm_str = [&](const std::string& s) {
+        if (!case_insensitive) return s;
+        std::string r = s;
+        for (char& c : r) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return r;
+    };
+    std::string ndl = norm_str(needle);
+    std::set<std::string> touched_nodes;
+    size_t total_hits = 0;
+
+    for (size_t p = 0; p < pages.size(); ++p) {
+        auto& pg = pages[p];
+        std::vector<FpgOp> new_ops;
+        new_ops.reserve(pg.ops.size() + 16);
+        std::vector<std::array<double, 4>> bars;
+        std::string cur_node, cur_font;
+        double cur_size = 3.5;
+
+        for (const auto& op : pg.ops) {
+            if (op.kind == FpgOpKind::Node) { cur_node = op.str_arg; new_ops.push_back(op); continue; }
+            if (op.kind == FpgOpKind::Artifact) { cur_node.clear(); new_ops.push_back(op); continue; }
+            if (op.kind == FpgOpKind::Font) { cur_font = op.str_arg; cur_size = op.nums[0]; new_ops.push_back(op); continue; }
+            if (op.kind == FpgOpKind::Text && !op.text_arg.empty()) {
+                std::string hay = norm_str(op.text_arg);
+                size_t found = hay.find(ndl);
+                if (found != std::string::npos) {
+                    auto boxes = measure_text_chars_mm(*this, cur_font, cur_size, op.nums[0], op.text_arg);
+                    std::vector<bool> kill(boxes.size(), false);
+                    size_t pos = found;
+                    while (pos != std::string::npos) {
+                        size_t mend = pos + ndl.size();
+                        double bx0 = 1e9, bx1 = -1e9;
+                        for (size_t i = 0; i < boxes.size(); ++i) {
+                            if (boxes[i].b1 > pos && boxes[i].b0 < mend) {
+                                kill[i] = true;
+                                bx0 = std::min(bx0, boxes[i].x0);
+                                bx1 = std::max(bx1, boxes[i].x1);
+                            }
+                        }
+                        if (bx1 > bx0) {
+                            bars.push_back({bx0 - 0.3, op.nums[1] - cur_size * 0.88,
+                                            (bx1 - bx0) + 0.6, cur_size * 1.12});
+                            ++total_hits;
+                        }
+                        pos = hay.find(ndl, mend);
+                    }
+                    if (!cur_node.empty()) touched_nodes.insert(cur_node);
+                    emit_surviving_text_runs(new_ops, op, boxes, kill);
+                    continue;
+                }
+            }
+            new_ops.push_back(op);
+        }
+        for (const auto& b : bars) append_black_bar(new_ops, b[0], b[1], b[2], b[3]);
+        pg.ops = std::move(new_ops);
+    }
+
+    resync_touched_semantic_nodes(*this, touched_nodes);
+    data_files.erase("data/source.md");
+    signatures.clear();
+    if (out_hits) *out_hits = total_hits;
     return Status::success();
 }
 
