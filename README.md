@@ -98,7 +98,6 @@ folio/
 ├── include/folio/          # Public C++20 headers + C API (folio_c.h)
 ├── src/                    # libfolio implementation + reference CLI (cli.cpp)
 ├── tests/                  # 78-check conformance & security test suite
-├── apps/                   # Reference native viewer (folio_viewer.cpp)
 ├── web/                    # Offline browser viewer (index.html + folio_wasm.cpp)
 └── third_party/            # Vendored Monocypher 4.0.2 & stb single-header libs
 ```
