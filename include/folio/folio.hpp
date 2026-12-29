@@ -79,6 +79,16 @@ public:
                 const std::string& created_iso,
                 const std::string& sig_id = "");
 
+    // Sign the canonical integrity.json AND cryptographically bind a visual ink signature
+    // strictly inside a declared `signature_box` field in forms.json (Spec Section 11.2).
+    // Ink coordinates MUST be normalized in [0.0, 1.0] relative to the field's bbox.
+    Status sign_field(const Signer& signer,
+                      const std::string& signer_name,
+                      const std::string& created_iso,
+                      const std::string& field_id,
+                      const std::vector<std::vector<std::array<double, 2>>>& ink,
+                      const std::string& sig_id = "");
+
     // Verify all detached signatures in signatures/*.sig.json against raw integrity.json bytes.
     static ValidationReport verify_archive_signatures(const ZipArchive& zip,
                                                       const Verifier* custom_verifier = nullptr);

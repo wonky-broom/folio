@@ -521,6 +521,82 @@ void test_markdown_wrap_and_code_bounds() {
     check(rep.valid(), "Markdown wrap & code bounds doc passes full v1.0 validation with 0 errors");
 }
 
+void test_bound_visual_signatures() {
+    auto doc = Document::create_demo();
+    FormSchema fs;
+    FormField fa;
+    fa.id = "sig_party_a";
+    fa.type = "signature_box";
+    fa.page = 1;
+    fa.bbox = {20.0, 180.0, 60.0, 20.0};
+    fa.required = true;
+    FormField fb = fa;
+    fb.id = "sig_party_b";
+    fb.bbox = {110.0, 180.0, 60.0, 20.0};
+    fs.fields.push_back(fa);
+    fs.fields.push_back(fb);
+    doc.forms = fs;
+
+    auto kp_a = Ed25519KeyPair::generate();
+    auto kp_b = Ed25519KeyPair::generate();
+    check(kp_a.ok() && kp_b.ok(), "Generated two Ed25519 keypairs for bound visual signing");
+
+    Ed25519Signer signer_a(kp_a.value());
+    Ed25519Signer signer_b(kp_b.value());
+    std::vector<std::vector<std::array<double, 2>>> ink_a = {
+        {{0.10, 0.70}, {0.35, 0.25}, {0.60, 0.75}, {0.88, 0.40}}
+    };
+    std::vector<std::vector<std::array<double, 2>>> ink_b = {
+        {{0.12, 0.65}, {0.50, 0.30}, {0.85, 0.65}}
+    };
+
+    check(doc.sign_field(signer_a, "Party A <a@example.com>", "2026-12-29T12:00:00Z", "sig_party_a", ink_a, "party-a").ok(),
+          "Party A signs & binds visual ink to sig_party_a");
+    check(doc.sign_field(signer_b, "Party B <b@example.com>", "2026-12-29T12:05:00Z", "sig_party_b", ink_b, "party-b").ok(),
+          "Party B sequentially signs & binds visual ink to sig_party_b without breaking Party A");
+
+    auto saved = doc.save_bytes();
+    check(saved.ok() && Document::validate_bytes(saved.value().data(), saved.value().size()).valid(),
+          "Two-party bound visual signature archive passes full v1.0 validation");
+
+    // Duplicate field_id claim must be rejected
+    check(!doc.sign_field(signer_b, "Party B", "2026-12-29T12:06:00Z", "sig_party_a", ink_b, "dup").ok(),
+          "Duplicate claim on already-signed signature_box is rejected");
+
+    // Out-of-bounds ink (> 1.0) must be rejected
+    std::vector<std::vector<std::array<double, 2>>> bad_ink = {{{0.1, 0.5}, {1.25, 0.5}}};
+    check(!doc.sign_field(signer_a, "Party A", "2026-12-29T12:06:00Z", "sig_party_a", bad_ink, "oob").ok(),
+          "Out-of-bounds ink coordinate (> 1.0) is rejected");
+
+    // Tampering with ink inside signatures/party-a.sig.json must fail SIG_APPEARANCE_INVALID
+    auto tampered = doc;
+    std::string& raw_sig = tampered.signatures["signatures/party-a.sig.json"];
+    size_t pos = raw_sig.find("0.88");
+    check(pos != std::string::npos, "Located ink coordinate in serialized signature JSON");
+    if (pos != std::string::npos) raw_sig.replace(pos, 4, "0.99");
+    auto t_bytes = tampered.save_bytes();
+    auto t_rep = Document::validate_bytes(t_bytes.value().data(), t_bytes.value().size());
+    bool caught_app = false;
+    for (const auto& iss : t_rep.issues) {
+        if (iss.code == "SIG_APPEARANCE_INVALID") caught_app = true;
+    }
+    check(!t_rep.valid() && caught_app, "Tampering with signature ink triggers SIG_APPEARANCE_INVALID");
+
+    // Rendered page must draw dark blue ink pixels inside sig_party_a bbox
+    auto img = render_page(doc, 0, 96.0);
+    check(img.ok(), "render_page() succeeds on document with bound visual signatures");
+    int dark_px = 0;
+    double ppm = 96.0 / 25.4;
+    int x0 = int(20.0 * ppm), y0 = int(180.0 * ppm), x1 = int(80.0 * ppm), y1 = int(200.0 * ppm);
+    for (int y = y0; y < y1 && y < img.value().height; ++y) {
+        for (int x = x0; x < x1 && x < img.value().width; ++x) {
+            size_t o = (size_t(y) * size_t(img.value().width) + size_t(x)) * 4;
+            if (img.value().rgba[o] < 100 && img.value().rgba[o + 2] > 60) ++dark_px;
+        }
+    }
+    check(dark_px > 20, "render_page() draws verified visual signature ink strictly inside signature_box");
+}
+
 }  // namespace
 
 int main() {
@@ -538,6 +614,7 @@ int main() {
     test_nfc_and_binary_asset_guards();
     test_font_embed_modes();
     test_markdown_wrap_and_code_bounds();
+    test_bound_visual_signatures();
 
     std::cout << "All " << g_passed << " Folio v1.0 conformance checks PASSED!\n";
     return 0;

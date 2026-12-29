@@ -670,6 +670,56 @@ Result<ImageBuffer> render_page(const Document& doc,
         }
     }
 
+    // Render cryptographically verified bound signature ink strictly clipped to forms.json signature_box
+    if (doc.forms && !doc.signatures.empty()) {
+        Ed25519Verifier verifier;
+        int page_1idx = int(page_index) + 1;
+        for (const auto& [sname, sjson] : doc.signatures) {
+            auto sr = SignatureRecord::parse_json(sjson);
+            if (!sr) continue;
+            const auto& rec = sr.value();
+            if (!rec.field_id || rec.ink.empty() || !rec.appearance_sig_b64) continue;
+            const FormField* box = nullptr;
+            for (const auto& f : doc.forms->fields) {
+                if (f.id == *rec.field_id && f.type == "signature_box" && f.page == page_1idx) {
+                    box = &f;
+                    break;
+                }
+            }
+            if (!box) continue;
+            bool pk_ok = false, asig_ok = false;
+            auto pk = base64_decode(rec.public_key_b64, &pk_ok);
+            auto asig = base64_decode(*rec.appearance_sig_b64, &asig_ok);
+            std::string app_jcs = rec.appearance_canonical_json();
+            if (!pk_ok || !asig_ok ||
+                !verifier.verify(rec.alg, pk, asig,
+                                 reinterpret_cast<const uint8_t*>(app_jcs.data()), app_jcs.size())) {
+                continue;  // Never render unverified ink
+            }
+            ClipRect sig_clip{
+                std::max(0, int(std::floor(box->bbox[0] * px_per_mm))),
+                std::max(0, int(std::floor(box->bbox[1] * px_per_mm))),
+                std::min(img.width, int(std::ceil((box->bbox[0] + box->bbox[2]) * px_per_mm))),
+                std::min(img.height, int(std::ceil((box->bbox[1] + box->bbox[3]) * px_per_mm)))
+            };
+            double lw_px = std::max(1.2, 0.45 * px_per_mm);
+            for (const auto& stroke : rec.ink) {
+                if (stroke.size() < 2) continue;
+                std::vector<Subpath> sp_list(1);
+                for (const auto& pt : stroke) {
+                    if (pt[0] < 0.0 || pt[0] > 1.0 || pt[1] < 0.0 || pt[1] > 1.0) continue;
+                    double x_px = (box->bbox[0] + pt[0] * box->bbox[2]) * px_per_mm;
+                    double y_px = (box->bbox[1] + pt[1] * box->bbox[3]) * px_per_mm;
+                    sp_list[0].pts.push_back(Vec2{x_px, y_px});
+                }
+                for (size_t si = 1; si < sp_list[0].pts.size(); ++si) {
+                    stroke_segment(img, sp_list[0].pts[si - 1], sp_list[0].pts[si], lw_px, "round",
+                                   sig_clip, ColorRGBA{0.07, 0.16, 0.42, 1.0}, 1.0);
+                }
+            }
+        }
+    }
+
     return Result<ImageBuffer>::success(std::move(img));
 }
 

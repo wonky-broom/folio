@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <set>
 #include <sstream>
@@ -742,6 +743,87 @@ Status Document::sign(const Signer& signer,
     return Status::success();
 }
 
+Status Document::sign_field(const Signer& signer,
+                            const std::string& signer_name,
+                            const std::string& created_iso,
+                            const std::string& field_id,
+                            const std::vector<std::vector<std::array<double, 2>>>& ink,
+                            const std::string& sig_id) {
+    if (field_id.empty()) {
+        return Status::failure("SIG_FIELD_INVALID", "field_id must not be empty");
+    }
+    bool found_box = false;
+    if (forms) {
+        for (const auto& f : forms->fields) {
+            if (f.id == field_id && f.type == "signature_box") {
+                found_box = true;
+                break;
+            }
+        }
+    }
+    if (!found_box) {
+        return Status::failure("SIG_FIELD_INVALID",
+                               "field_id '" + field_id + "' does not reference a signature_box in forms.json");
+    }
+    if (ink.size() > SignatureRecord::kMaxInkStrokes) {
+        return Status::failure("SIG_INK_BOUNDS", "Ink stroke count exceeds limit (64)");
+    }
+    size_t total_pts = 0;
+    for (const auto& st : ink) {
+        total_pts += st.size();
+        for (const auto& pt : st) {
+            if (!std::isfinite(pt[0]) || !std::isfinite(pt[1]) ||
+                pt[0] < 0.0 || pt[0] > 1.0 || pt[1] < 0.0 || pt[1] > 1.0) {
+                return Status::failure("SIG_INK_BOUNDS", "Ink coordinates must be normalized in [0.0, 1.0]");
+            }
+        }
+    }
+    if (total_pts > SignatureRecord::kMaxInkPoints) {
+        return Status::failure("SIG_INK_BOUNDS", "Ink total point count exceeds limit (4096)");
+    }
+    // Reject duplicate claim of the same field_id
+    for (const auto& [name, raw] : signatures) {
+        auto existing = SignatureRecord::parse_json(raw);
+        if (existing && existing.value().field_id && *existing.value().field_id == field_id) {
+            return Status::failure("SIG_FIELD_DUPLICATE", "field_id '" + field_id + "' is already signed");
+        }
+    }
+
+    auto saved = save_bytes();
+    if (!saved) return Status::failure(saved.error().code, saved.error().message);
+    auto zip_res = ZipArchive::read_bytes(saved.value().data(), saved.value().size());
+    if (!zip_res) return Status::failure(zip_res.error().code, zip_res.error().message);
+    const auto* integ = zip_res.value().get_entry("integrity.json");
+    if (!integ) return Status::failure("INTEGRITY_MISSING", "Missing integrity.json");
+
+    auto sig_bytes = signer.sign(integ->data.data(), integ->data.size());
+    if (!sig_bytes) return Status::failure(sig_bytes.error().code, sig_bytes.error().message);
+
+    SignatureRecord rec;
+    rec.alg = signer.algorithm();
+    rec.created = created_iso;
+    rec.integrity_sha256 = Sha256::hex(integ->data);
+    rec.public_key_b64 = signer.public_key_base64();
+    rec.signature_b64 = base64_encode(sig_bytes.value().data(), sig_bytes.value().size());
+    rec.signer = signer_name;
+    rec.field_id = field_id;
+    rec.ink = ink;
+
+    std::string app_jcs = rec.appearance_canonical_json();
+    auto app_sig = signer.sign(reinterpret_cast<const uint8_t*>(app_jcs.data()), app_jcs.size());
+    if (!app_sig) return Status::failure(app_sig.error().code, app_sig.error().message);
+    rec.appearance_sig_b64 = base64_encode(app_sig.value().data(), app_sig.value().size());
+
+    std::string id = sig_id;
+    if (id.empty()) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%02zu-sig", signatures.size() + 1);
+        id = buf;
+    }
+    signatures["signatures/" + id + ".sig.json"] = rec.to_canonical_json();
+    return Status::success();
+}
+
 ValidationReport Document::verify_archive_signatures(const ZipArchive& zip,
                                                      const Verifier* custom_verifier) {
     ValidationReport report;
@@ -753,6 +835,22 @@ ValidationReport Document::verify_archive_signatures(const ZipArchive& zip,
     std::string actual_integ_hash = Sha256::hex(integ->data);
     Ed25519Verifier default_verifier;
     const Verifier* v = custom_verifier ? custom_verifier : &default_verifier;
+
+    // Parse optional forms.json to validate bound signature_box field_id claims
+    std::set<std::string> valid_sig_boxes;
+    if (const auto* fentry = zip.get_entry("forms.json")) {
+        std::string_view fsv(reinterpret_cast<const char*>(fentry->data.data()), fentry->data.size());
+        auto fj = JsonValue::parse(fsv);
+        if (fj) {
+            auto fs = FormSchema::from_json(fj.value());
+            if (fs) {
+                for (const auto& f : fs.value().fields) {
+                    if (f.type == "signature_box") valid_sig_boxes.insert(f.id);
+                }
+            }
+        }
+    }
+    std::set<std::string> claimed_fields;
 
     for (const auto& [name, entry] : zip.entries()) {
         if (!name.starts_with("signatures/") || !name.ends_with(".sig.json")) continue;
@@ -779,6 +877,53 @@ ValidationReport Document::verify_archive_signatures(const ZipArchive& zip,
             !v->verify(rec.alg, pk, sig, integ->data.data(), integ->data.size())) {
             report.add_error("SIGNATURE_INVALID",
                              name + ": cryptographic signature verification FAILED for " + rec.signer);
+            continue;
+        }
+
+        // Validate optional bound visual signature appearance (Spec Section 11.2)
+        if (rec.field_id.has_value() || !rec.ink.empty() || rec.appearance_sig_b64.has_value()) {
+            if (!rec.field_id || rec.field_id->empty() || valid_sig_boxes.count(*rec.field_id) == 0) {
+                report.add_error("SIG_FIELD_INVALID",
+                                 name + ": field_id must reference a signature_box in forms.json");
+                continue;
+            }
+            if (!claimed_fields.insert(*rec.field_id).second) {
+                report.add_error("SIG_FIELD_DUPLICATE",
+                                 name + ": duplicate signature claiming signature_box '" + *rec.field_id + "'");
+                continue;
+            }
+            if (rec.ink.size() > SignatureRecord::kMaxInkStrokes) {
+                report.add_error("SIG_INK_BOUNDS", name + ": ink stroke count exceeds limit (64)");
+                continue;
+            }
+            size_t total_pts = 0;
+            bool bounds_ok = true;
+            for (const auto& st : rec.ink) {
+                total_pts += st.size();
+                for (const auto& pt : st) {
+                    if (!std::isfinite(pt[0]) || !std::isfinite(pt[1]) ||
+                        pt[0] < 0.0 || pt[0] > 1.0 || pt[1] < 0.0 || pt[1] > 1.0) {
+                        bounds_ok = false;
+                        break;
+                    }
+                }
+                if (!bounds_ok) break;
+            }
+            if (!bounds_ok || total_pts > SignatureRecord::kMaxInkPoints) {
+                report.add_error("SIG_INK_BOUNDS",
+                                 name + ": ink coordinates must be in [0.0, 1.0] and <= 4096 points");
+                continue;
+            }
+            bool asig_ok = false;
+            auto asig = rec.appearance_sig_b64 ? base64_decode(*rec.appearance_sig_b64, &asig_ok)
+                                               : std::vector<uint8_t>{};
+            std::string app_jcs = rec.appearance_canonical_json();
+            if (!asig_ok ||
+                !v->verify(rec.alg, pk, asig,
+                           reinterpret_cast<const uint8_t*>(app_jcs.data()), app_jcs.size())) {
+                report.add_error("SIG_APPEARANCE_INVALID",
+                                 name + ": appearance_sig verification FAILED (visual ink tampered)");
+            }
         }
     }
     return report;

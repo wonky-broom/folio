@@ -381,8 +381,11 @@ A signature signs the exact raw bytes of `integrity.json` (never an ambiguous by
 ```json
 {
   "alg": "ed25519",
+  "appearance_sig": "<optional-base64-sig-over-jcs-appearance>",
   "cert_chain": ["<optional-base64-der-x509-leaf>"],
   "created": "2026-12-28T11:05:00Z",
+  "field_id": "<optional-signature_box-id-in-forms.json>",
+  "ink": [[[0.08, 0.72], [0.22, 0.35], [0.45, 0.68]]],
   "integrity_sha256": "<hex-sha256-of-integrity.json>",
   "public_key": "<base64-pubkey>",
   "revocation_data": "<optional-base64-ocsp-or-crl>",
@@ -392,7 +395,12 @@ A signature signs the exact raw bytes of `integrity.json` (never an ambiguous by
   "timestamp_token": "<optional-base64-rfc3161-tst>"
 }
 ```
-- **Encoding & Verification:** All Base64 fields (`public_key`, `signature`, `cert_chain[]`, `timestamp_token`, `revocation_data`) MUST use standard RFC 4648 Base64 with `=` padding and no embedded whitespace or line breaks. Verifiers MUST check both that `integrity_sha256` equals the lowercase hex SHA-256 of `integrity.json` AND that `signature` verifies over the exact raw bytes of `integrity.json`.
+- **Encoding & Verification:** All Base64 fields (`public_key`, `signature`, `appearance_sig`, `cert_chain[]`, `timestamp_token`, `revocation_data`) MUST use standard RFC 4648 Base64 with `=` padding and no embedded whitespace or line breaks. Verifiers MUST check both that `integrity_sha256` equals the lowercase hex SHA-256 of `integrity.json` AND that `signature` verifies over the exact raw bytes of `integrity.json`.
+- **Bound Visual Signature Appearances (Multi-Party Signing):** To allow multiple parties to sequentially attach visual handwritten ink signatures without modifying `pages/*.fpg` or invalidating earlier signatures, a signature record MAY include `"field_id"`, `"ink"`, and `"appearance_sig"` subject to four mandatory security rules:
+  1. **Strict Field Binding:** `"field_id"` MUST reference an existing field in `forms.json` whose `"type"` is `"signature_box"`. At most **one** signature in `signatures/*.sig.json` MAY claim a given `field_id` (duplicate claims MUST be rejected).
+  2. **Normalized Box Coordinates & Hard Clipping:** `"ink"` is an array of polyline strokes (`[[[x, y], ...], ...]`) where every `x` and `y` MUST be a finite number strictly in `[0.0, 1.0]` relative to the `signature_box`'s `bbox` (`x_mm = bbox[0] + x * bbox[2]`, `y_mm = bbox[1] + y * bbox[3]`). Readers MUST clip ink rendering strictly to `bbox` and MUST NOT allow text, images, transforms, or arbitrary `.fpg` opcodes in signature appearances.
+  3. **Cryptographic Binding (`appearance_sig`):** Whenever `"field_id"` or `"ink"` is present, `"appearance_sig"` MUST be present and MUST verify with the same `public_key` and `alg` over the RFC 8785 JCS canonical JSON of `{"field_id": ..., "ink": ..., "integrity_sha256": ...}`. Readers MUST NOT render unverified ink.
+  4. **Resource Safety Caps:** At most **64 strokes** and **4,096 total points** per signature record.
 - Algorithm-agile: `"ed25519"` is mandatory in v1.0; post-quantum algorithms (e.g., `"ml-dsa-65"`) MAY be added via `"alg"`.
 - Optional legal identity & LTV (Long-Term Validation) fields: `"cert_chain"` (array of base64 DER X.509 certificates binding `public_key` to a CA/PKI identity), `"timestamp_token"` (base64 RFC 3161 Time-Stamp Token over `integrity_sha256`), and `"revocation_data"` (embedded OCSP response or CRL snapshot for offline verification decades later). Minimal viewers MAY ignore these and verify the raw signature; enterprise verifiers validate the chain, timestamp, and revocation snapshot.
 - Optional `"scope"`: defaults to `"document"` (whole-archive `integrity.json`). Signers MAY declare `{"pages": [1, 2]}` to indicate page-specific sign-off; however, because `integrity.json` covers the whole archive, extracting or deleting pages from any signed `.folio` breaks the signature—to preserve signatures across multi-document packets, bundle signed `.folio` files intact inside `attachments/` (Binder mode).

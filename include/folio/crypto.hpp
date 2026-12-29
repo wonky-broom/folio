@@ -80,12 +80,20 @@ struct SignatureRecord {
     std::string public_key_b64;
     std::string signature_b64;
     std::string signer;
-    std::vector<std::string> cert_chain_b64;    // Optional DER X.509 certificate chain (base64)
+    std::vector<std::string> cert_chain_b64;         // Optional DER X.509 certificate chain (base64)
     std::optional<std::string> timestamp_token_b64;  // Optional RFC 3161 Time-Stamp Token (base64)
     std::optional<std::string> revocation_data_b64;  // Optional OCSP/CRL LTV snapshot (base64)
-    std::vector<int> scope_pages;               // Empty = "document"; non-empty = {"pages": [...]}
+    std::vector<int> scope_pages;                    // Empty = "document"; non-empty = {"pages": [...]}
+    // Optional cryptographically bound visual signature appearance (strictly clipped to forms.json signature_box)
+    std::optional<std::string> field_id;
+    std::vector<std::vector<std::array<double, 2>>> ink;  // Normalized [0.0..1.0] polylines inside bbox
+    std::optional<std::string> appearance_sig_b64;        // Signs appearance_canonical_json()
+
+    static constexpr size_t kMaxInkStrokes = 64;
+    static constexpr size_t kMaxInkPoints = 4096;
 
     static Result<SignatureRecord> parse_json(std::string_view json_text);
+    std::string appearance_canonical_json() const;
     std::string to_canonical_json() const;
 };
 

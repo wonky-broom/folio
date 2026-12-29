@@ -151,18 +151,76 @@ Result<SignatureRecord> SignatureRecord::parse_json(std::string_view json_text) 
             }
         }
     }
+    if (const auto* fid = j.value().get("field_id"); fid && fid->is_string() && !fid->as_string().empty()) {
+        r.field_id = fid->as_string();
+    }
+    if (const auto* asig = j.value().get("appearance_sig"); asig && asig->is_string() && !asig->as_string().empty()) {
+        r.appearance_sig_b64 = asig->as_string();
+    }
+    if (const auto* ink_v = j.value().get("ink"); ink_v && ink_v->is_array()) {
+        for (const auto& stroke_v : ink_v->as_array()) {
+            if (!stroke_v.is_array()) continue;
+            std::vector<std::array<double, 2>> stroke;
+            for (const auto& pt_v : stroke_v.as_array()) {
+                if (pt_v.is_array() && pt_v.as_array().size() == 2 &&
+                    pt_v.as_array()[0].is_number() && pt_v.as_array()[1].is_number()) {
+                    stroke.push_back({pt_v.as_array()[0].as_number(), pt_v.as_array()[1].as_number()});
+                }
+            }
+            if (!stroke.empty()) r.ink.push_back(std::move(stroke));
+        }
+    }
     return Result<SignatureRecord>::success(std::move(r));
+}
+
+std::string SignatureRecord::appearance_canonical_json() const {
+    JsonValue::Object o;
+    if (field_id) o["field_id"] = *field_id;
+    JsonValue::Array ink_arr;
+    for (const auto& stroke : ink) {
+        JsonValue::Array s_arr;
+        for (const auto& pt : stroke) {
+            JsonValue::Array xy;
+            xy.emplace_back(pt[0]);
+            xy.emplace_back(pt[1]);
+            s_arr.emplace_back(std::move(xy));
+        }
+        ink_arr.emplace_back(std::move(s_arr));
+    }
+    o["ink"] = std::move(ink_arr);
+    o["integrity_sha256"] = integrity_sha256;
+    return JsonValue(std::move(o)).dump_canonical();
 }
 
 std::string SignatureRecord::to_canonical_json() const {
     JsonValue::Object o;
     o["alg"] = alg;
+    if (appearance_sig_b64 && !appearance_sig_b64->empty()) {
+        o["appearance_sig"] = *appearance_sig_b64;
+    }
     if (!cert_chain_b64.empty()) {
         JsonValue::Array arr;
         for (const auto& c : cert_chain_b64) arr.emplace_back(c);
         o["cert_chain"] = std::move(arr);
     }
     o["created"] = created;
+    if (field_id && !field_id->empty()) {
+        o["field_id"] = *field_id;
+    }
+    if (!ink.empty()) {
+        JsonValue::Array ink_arr;
+        for (const auto& stroke : ink) {
+            JsonValue::Array s_arr;
+            for (const auto& pt : stroke) {
+                JsonValue::Array xy;
+                xy.emplace_back(pt[0]);
+                xy.emplace_back(pt[1]);
+                s_arr.emplace_back(std::move(xy));
+            }
+            ink_arr.emplace_back(std::move(s_arr));
+        }
+        o["ink"] = std::move(ink_arr);
+    }
     o["integrity_sha256"] = integrity_sha256;
     o["public_key"] = public_key_b64;
     if (revocation_data_b64 && !revocation_data_b64->empty()) {
