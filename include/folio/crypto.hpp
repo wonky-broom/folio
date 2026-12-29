@@ -84,9 +84,10 @@ struct SignatureRecord {
     std::optional<std::string> timestamp_token_b64;  // Optional RFC 3161 Time-Stamp Token (base64)
     std::optional<std::string> revocation_data_b64;  // Optional OCSP/CRL LTV snapshot (base64)
     std::vector<int> scope_pages;                    // Empty = "document"; non-empty = {"pages": [...]}
-    // Optional cryptographically bound visual signature appearance (strictly clipped to forms.json signature_box)
+    // Optional cryptographically bound visual signature appearance & countersign attestation
     std::optional<std::string> field_id;
     std::vector<std::vector<std::array<double, 2>>> ink;  // Normalized [0.0..1.0] polylines inside bbox
+    std::vector<std::string> witness_of;                  // Hex SHA-256 digests of attested signatures/*.sig.json
     std::optional<std::string> appearance_sig_b64;        // Signs appearance_canonical_json()
 
     static constexpr size_t kMaxInkStrokes = 64;

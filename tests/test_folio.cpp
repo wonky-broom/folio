@@ -533,31 +533,54 @@ void test_bound_visual_signatures() {
     FormField fb = fa;
     fb.id = "sig_party_b";
     fb.bbox = {110.0, 180.0, 60.0, 20.0};
+    FormField fw = fa;
+    fw.id = "sig_witness";
+    fw.bbox = {20.0, 210.0, 60.0, 20.0};
     fs.fields.push_back(fa);
     fs.fields.push_back(fb);
+    fs.fields.push_back(fw);
     doc.forms = fs;
 
     auto kp_a = Ed25519KeyPair::generate();
     auto kp_b = Ed25519KeyPair::generate();
-    check(kp_a.ok() && kp_b.ok(), "Generated two Ed25519 keypairs for bound visual signing");
+    auto kp_w = Ed25519KeyPair::generate();
+    check(kp_a.ok() && kp_b.ok() && kp_w.ok(), "Generated Ed25519 keypairs for bound visual & witness signing");
 
     Ed25519Signer signer_a(kp_a.value());
     Ed25519Signer signer_b(kp_b.value());
+    Ed25519Signer signer_w(kp_w.value());
     std::vector<std::vector<std::array<double, 2>>> ink_a = {
         {{0.10, 0.70}, {0.35, 0.25}, {0.60, 0.75}, {0.88, 0.40}}
     };
     std::vector<std::vector<std::array<double, 2>>> ink_b = {
         {{0.12, 0.65}, {0.50, 0.30}, {0.85, 0.65}}
     };
+    std::vector<std::vector<std::array<double, 2>>> ink_w = {
+        {{0.15, 0.50}, {0.50, 0.80}, {0.85, 0.25}}
+    };
 
     check(doc.sign_field(signer_a, "Party A <a@example.com>", "2026-12-29T12:00:00Z", "sig_party_a", ink_a, "party-a").ok(),
           "Party A signs & binds visual ink to sig_party_a");
     check(doc.sign_field(signer_b, "Party B <b@example.com>", "2026-12-29T12:05:00Z", "sig_party_b", ink_b, "party-b").ok(),
           "Party B sequentially signs & binds visual ink to sig_party_b without breaking Party A");
+    check(doc.sign_field(signer_w, "Witness <w@example.com>", "2026-12-29T12:10:00Z", "sig_witness", ink_w, "witness",
+                         {"signatures/party-a.sig.json", "signatures/party-b.sig.json"}).ok(),
+          "Witness signs sig_witness attesting to both party-a and party-b signatures");
 
     auto saved = doc.save_bytes();
     check(saved.ok() && Document::validate_bytes(saved.value().data(), saved.value().size()).valid(),
-          "Two-party bound visual signature archive passes full v1.0 validation");
+          "Multi-party bound visual + witness_of attestation archive passes full v1.0 validation");
+
+    // Stripping a witnessed signature must trigger SIG_WITNESS_MISSING
+    auto stripped = doc;
+    stripped.signatures.erase("signatures/party-a.sig.json");
+    auto s_bytes = stripped.save_bytes();
+    auto s_rep = Document::validate_bytes(s_bytes.value().data(), s_bytes.value().size());
+    bool caught_wm = false;
+    for (const auto& iss : s_rep.issues) {
+        if (iss.code == "SIG_WITNESS_MISSING") caught_wm = true;
+    }
+    check(!s_rep.valid() && caught_wm, "Removing an attested signature triggers SIG_WITNESS_MISSING");
 
     // Duplicate field_id claim must be rejected
     check(!doc.sign_field(signer_b, "Party B", "2026-12-29T12:06:00Z", "sig_party_a", ink_b, "dup").ok(),

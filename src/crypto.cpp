@@ -170,25 +170,37 @@ Result<SignatureRecord> SignatureRecord::parse_json(std::string_view json_text) 
             if (!stroke.empty()) r.ink.push_back(std::move(stroke));
         }
     }
+    if (const auto* wof = j.value().get("witness_of"); wof && wof->is_array()) {
+        for (const auto& h : wof->as_array()) {
+            if (h.is_string() && !h.as_string().empty()) r.witness_of.push_back(h.as_string());
+        }
+    }
     return Result<SignatureRecord>::success(std::move(r));
 }
 
 std::string SignatureRecord::appearance_canonical_json() const {
     JsonValue::Object o;
-    if (field_id) o["field_id"] = *field_id;
-    JsonValue::Array ink_arr;
-    for (const auto& stroke : ink) {
-        JsonValue::Array s_arr;
-        for (const auto& pt : stroke) {
-            JsonValue::Array xy;
-            xy.emplace_back(pt[0]);
-            xy.emplace_back(pt[1]);
-            s_arr.emplace_back(std::move(xy));
+    if (field_id && !field_id->empty()) o["field_id"] = *field_id;
+    if (!ink.empty() || (field_id && !field_id->empty())) {
+        JsonValue::Array ink_arr;
+        for (const auto& stroke : ink) {
+            JsonValue::Array s_arr;
+            for (const auto& pt : stroke) {
+                JsonValue::Array xy;
+                xy.emplace_back(pt[0]);
+                xy.emplace_back(pt[1]);
+                s_arr.emplace_back(std::move(xy));
+            }
+            ink_arr.emplace_back(std::move(s_arr));
         }
-        ink_arr.emplace_back(std::move(s_arr));
+        o["ink"] = std::move(ink_arr);
     }
-    o["ink"] = std::move(ink_arr);
     o["integrity_sha256"] = integrity_sha256;
+    if (!witness_of.empty()) {
+        JsonValue::Array w_arr;
+        for (const auto& h : witness_of) w_arr.emplace_back(h);
+        o["witness_of"] = std::move(w_arr);
+    }
     return JsonValue(std::move(o)).dump_canonical();
 }
 
@@ -239,6 +251,11 @@ std::string SignatureRecord::to_canonical_json() const {
     o["signer"] = signer;
     if (timestamp_token_b64 && !timestamp_token_b64->empty()) {
         o["timestamp_token"] = *timestamp_token_b64;
+    }
+    if (!witness_of.empty()) {
+        JsonValue::Array w_arr;
+        for (const auto& h : witness_of) w_arr.emplace_back(h);
+        o["witness_of"] = std::move(w_arr);
     }
     return JsonValue(std::move(o)).dump_canonical();
 }
