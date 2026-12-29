@@ -582,6 +582,22 @@ void test_bound_visual_signatures() {
     }
     check(!s_rep.valid() && caught_wm, "Removing an attested signature triggers SIG_WITNESS_MISSING");
 
+    // Smuggling a rogue non-.sig.json file inside signatures/ must trigger SIG_UNKNOWN_FILE
+    auto rogue_zip = ZipArchive::read_bytes(saved.value().data(), saved.value().size());
+    check(rogue_zip.ok(), "Parsed signed archive for rogue signatures/ smuggling test");
+    if (rogue_zip.ok()) {
+        std::string payload = "smuggled";
+        rogue_zip.value().set_entry("signatures/rogue.txt",
+                                    std::vector<uint8_t>(payload.begin(), payload.end()), false);
+        auto rz_bytes = rogue_zip.value().write_bytes();
+        auto rz_rep = Document::validate_bytes(rz_bytes.value().data(), rz_bytes.value().size());
+        bool caught_rogue = false;
+        for (const auto& iss : rz_rep.issues) {
+            if (iss.code == "SIG_UNKNOWN_FILE") caught_rogue = true;
+        }
+        check(!rz_rep.valid() && caught_rogue, "Smuggled signatures/rogue.txt triggers SIG_UNKNOWN_FILE");
+    }
+
     // Duplicate field_id claim must be rejected
     check(!doc.sign_field(signer_b, "Party B", "2026-12-29T12:06:00Z", "sig_party_a", ink_b, "dup").ok(),
           "Duplicate claim on already-signed signature_box is rejected");

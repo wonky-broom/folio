@@ -867,7 +867,12 @@ ValidationReport Document::verify_archive_signatures(const ZipArchive& zip,
     std::vector<std::pair<std::string, SignatureRecord>> pending_witnesses;
 
     for (const auto& [name, entry] : zip.entries()) {
-        if (!name.starts_with("signatures/") || !name.ends_with(".sig.json")) continue;
+        if (!name.starts_with("signatures/")) continue;
+        if (!name.ends_with(".sig.json")) {
+            report.add_error("SIG_UNKNOWN_FILE",
+                             "Unexpected non-.sig.json entry inside signatures/: " + name);
+            continue;
+        }
         entry_sig_hashes[name] = Sha256::hex(entry.data);
     }
 
