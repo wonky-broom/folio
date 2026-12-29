@@ -63,6 +63,7 @@ struct PageDescriptor {
     double width = 210.0;   // mm
     double height = 297.0;  // mm
     double bleed = 0.0;     // mm
+    std::optional<double> scale;  // optional engineering scale ratio (e.g. 100 for 1:100)
 };
 
 struct Manifest {
@@ -79,7 +80,10 @@ struct Manifest {
     std::optional<std::string> description;
     std::vector<std::string> subject;
     std::optional<std::string> rights;
+    std::optional<std::string> status;      // draft | review | approved | superseded
+    std::optional<std::string> revision;    // e.g. "2.1"
     std::optional<std::string> supersedes;
+    std::vector<std::string> attachments;   // Binder / Portfolio child .folio paths
     std::map<std::string, FontDescriptor> fonts;
     std::vector<PageDescriptor> pages;
 };

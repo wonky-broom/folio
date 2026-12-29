@@ -57,12 +57,14 @@ document.folio
 │       └── <64-hex>.icc         # Optional ICC v2/v4 color profile
 ├── data/                        # Optional machine-readable datasets (JSON/CSV)
 │   └── <name>.json
+├── attachments/                 # Optional embedded child .folio files (Binder / Portfolio mode)
+│   └── <id>.folio
 ├── forms.json                   # Optional declarative form schema
-├── integrity.json               # Canonical SHA-256 manifest of base document files
-├── signatures/                  # Optional detached cryptographic signatures
-│   └── <id>.sig.json
-└── overlays/                    # Optional, visually distinct annotations/comments
-    └── <id>.json
+├── overlays/                    # Optional layered markups/annotations (hashed in integrity.json)
+│   └── <id>.json
+├── integrity.json               # Canonical SHA-256 manifest of all files except itself & signatures/*
+└── signatures/                  # Optional detached cryptographic signatures
+    └── <id>.sig.json
 ```
 
 ---
@@ -123,14 +125,17 @@ MUST be UTF-8 JSON serialized according to RFC 8785 (JSON Canonicalization Schem
   - `"srgb"` (IEC 61966-2-1, D65) and `"display-p3"` (D65) are defined mathematically by the interpreter—no ICC file is required.
   - `"cmyk"` MUST include `"icc_profile"` pointing to an embedded `.icc` asset in `assets/sha256/`.
 - `fonts`: Map of short font IDs (`[a-zA-Z0-9_-]+`) to embedded asset descriptors.
-- `pages`: Non-empty ordered array of explicit page descriptors (`path`, `width`, `height` in `mm`; optional `bleed`, `trim` in `mm`). Named paper sizes (e.g. `"A4"`) are FORBIDDEN.
+- `pages`: Non-empty ordered array of explicit page descriptors (`path`, `width`, `height` in `mm`; optional `bleed`, `trim` in `mm`, optional numeric `scale` denominator e.g. `50` for `1:50` architectural/CAD drawings). Named paper sizes (e.g. `"A4"`) are FORBIDDEN.
 
-### Optional Metadata (ISO 15836 / Dublin Core Alignment)
+### Optional Metadata (ISO 15836 / Dublin Core Alignment & Lifecycle)
 `manifest.json` aligns directly with Dublin Core (`id` → `identifier`, `title` → `title`, `authors` → `creator`, `lang` → `language`, `created` → `date`) and MAY also include:
 - `description`: UTF-8 summary string.
 - `subject`: Array of UTF-8 topic/keyword strings.
 - `rights`: UTF-8 copyright or license statement (e.g., `"CC-BY-4.0"`).
+- `status`: Optional document lifecycle stage — one of `"draft"`, `"review"`, `"approved"`, or `"superseded"`.
+- `revision`: Optional human-readable revision label (e.g., `"Rev C"`, `"1.2"`).
 - `supersedes`: Optional SHA-256 hex digest of a prior version's `integrity.json` to form a verifiable revision chain.
+- `attachments`: Optional ordered array of relative paths (`attachments/<id>.folio`) for **Binder / Portfolio mode**, allowing multiple independently signed `.folio` documents to be bundled together untouched without invalidating their internal signatures.
 
 ---
 
@@ -192,10 +197,11 @@ Each page file is a UTF-8 text stream (`\n` line endings) containing one command
 - Tokens are separated by single ASCII spaces (`0x20`), except quoted strings (`"..."`), which use JSON string escaping (`\"`, `\\`, `\n`, `\t`, `\uXXXX`).
 - No macros, no variables, no control flow, no inline binary blobs.
 
-### 7.1 Semantic Binding Directives
+### 7.1 Semantic Binding & Layer Directives
 Every drawing operation (`do_fill`, `do_stroke`, `text`, `glyphs`, `img`) MUST occur inside an active binding:
 - `#node <id>` — Binds subsequent drawing commands to node `<id>` in `semantic.json`.
 - `#artifact <role>` — Marks subsequent drawing commands as decorative/non-semantic. Allowed roles: `header`, `footer`, `pagenum`, `bg`, `rule`, `watermark`.
+- `#layer <name>` — Optional named content layer (e.g., `structural`, `electrical`, `annotations`). Subsequent drawing commands belong to layer `<name>` until the next `#layer` directive (default layer: `"default"`). Viewers MAY toggle visibility of named layers for engineering/CAD workflows.
 
 ### 7.2 Graphics State & Transform
 - `save` — Push current graphics state (transform matrix, clip path, colors, line style, font, alpha). Max stack depth: 64.
@@ -255,6 +261,8 @@ To prevent attacks where a malicious document presents one value visually (to a 
 4. **Visual-Only & Mathematical Nodes:**
    - Any `#node` drawn purely as vector paths or raster images (e.g., charts, diagrams) MUST be typed as `figure` with a descriptive `alt` attribute (and optional `data_ref`).
    - Nodes of type `math` MUST provide a non-empty `latex` attribute as their authoritative semantic representation; they are exempt from literal glyph-to-string parity (since spatially laid-out math glyphs do not match raw LaTeX), while remaining strictly subject to the **Visibility & Legibility Rule** above.
+5. **AI-Agent Trust Boundary:**
+   - Automated agents and extraction pipelines MUST treat unsigned documents, unverified `overlays/*.json` notes, and external `data/` payloads as untrusted user input, strictly separated from cryptographically verified `semantic.json` content.
 
 ---
 
@@ -278,17 +286,24 @@ Interactive fields are declared in `forms.json`, bound to page coordinates:
 - Validation rules: `required`, `min`, `max`, `max_length`, `pattern` (RE2-safe linear-time regex), `options`.
 - Calculated fields MAY use a tiny, pure, non-Turing-complete expression grammar (`+`, `-`, `*`, `/`, `SUM(...)`, `ROUND(x, n)`, `IF(cond, a, b)`). No loops, no variables, no DOM, no network.
 
-### 10.2 `overlays/*.json` (Non-Mutating Annotations)
-Highlights, comments, ink notes, and review marks live in separate files under `overlays/`:
-- Overlays are excluded from the base `integrity.json` hash so reviewers can annotate a signed document without breaking the author's signature.
-- Viewers MUST visually distinguish overlay content from the signed base document and allow toggling overlays off with one click.
+### 10.2 `overlays/*.json` (Layered Markups, Permanence & Destructive Redaction)
+Highlights, comments, ink notes, and review markups live in separate JSON files under `overlays/` (optionally carrying `"author"`, `"created"`, `"layer"`, and `"locked"` metadata). Folio defines three distinct permanence levels:
+1. **Live Editable Overlay (`"locked": false` or omitted):** Stored in `overlays/<id>.json`; freely editable and toggleable in viewers.
+2. **Soft-Locked Overlay (`"locked": true`):** Stored in `overlays/<id>.json` with a UI drag-lock hint preventing accidental edits; still toggleable and recoverable.
+3. **Destructive Flatten (Unrecoverable):** Permanently burns visual marks into `pages/*.fpg` (or rasterizes them into page image assets) and removes the overlay file.
+
+- **Catch-All Signing Rule:** Every file under `overlays/` IS hashed inside `integrity.json`. Adding, modifying, or deleting any overlay after signing invalidates existing signatures—preventing post-signing visual spoofing. To add review markups to a signed document, save a new revision (`manifest.supersedes`) or bundle the signed document untouched inside `attachments/`.
+- **Mandatory Destructive Redaction Rule:** Drawing an opaque box in an overlay or `.fpg` stream on top of sensitive content is **NEVER** a valid redaction. Conformant redaction tools MUST:
+  1. For raster/scanned pages: permanently overwrite the redacted pixel region in the decoded image, re-encode it to a new content-addressed asset, and **delete the original unredacted image** from `assets/sha256/`.
+  2. For vector/text pages: remove the redacted characters/glyphs from `pages/*.fpg`, `semantic.json`, `index.json`, and any referencing `data/` files.
+  3. Recompute `integrity.json` (and re-sign as a new revision if required).
 
 ---
 
 ## 11. Cryptographic Integrity, Signatures & Encryption
 
 ### 11.1 `integrity.json`
-MUST contain the SHA-256 hex digest of every entry in the archive **except** `integrity.json`, `signatures/*`, and `overlays/*`, serialized in canonical JSON (RFC 8785):
+MUST contain the SHA-256 hex digest of every entry in the archive **except** `integrity.json` and `signatures/*` (including `overlays/*` and `attachments/*`), serialized in canonical JSON (RFC 8785):
 
 ```json
 {
@@ -315,14 +330,17 @@ A signature signs the exact raw bytes of `integrity.json` (never an ambiguous by
   "created": "2026-12-28T11:05:00Z",
   "integrity_sha256": "<hex-sha256-of-integrity.json>",
   "public_key": "<base64-pubkey>",
+  "revocation_data": "<optional-base64-ocsp-or-crl>",
+  "scope": "document",
   "signature": "<base64-signature>",
   "signer": "Jane Doe <jane@example.com>",
   "timestamp_token": "<optional-base64-rfc3161-tst>"
 }
 ```
 - Algorithm-agile: `"ed25519"` is mandatory in v1.0; post-quantum algorithms (e.g., `"ml-dsa-65"`) MAY be added via `"alg"`.
-- Optional legal identity & non-repudiation fields: `"cert_chain"` (array of base64 DER X.509 certificates binding `public_key` to a CA/PKI identity) and `"timestamp_token"` (base64 RFC 3161 Time-Stamp Token over `integrity_sha256`). Minimal viewers MAY ignore these and verify the raw signature; enterprise verifiers validate the chain and timestamp.
-- Changing **any single byte** of any base file invalidates both `integrity.json` and all signatures—making incremental-update shadow attacks impossible.
+- Optional legal identity & LTV (Long-Term Validation) fields: `"cert_chain"` (array of base64 DER X.509 certificates binding `public_key` to a CA/PKI identity), `"timestamp_token"` (base64 RFC 3161 Time-Stamp Token over `integrity_sha256`), and `"revocation_data"` (embedded OCSP response or CRL snapshot for offline verification decades later). Minimal viewers MAY ignore these and verify the raw signature; enterprise verifiers validate the chain, timestamp, and revocation snapshot.
+- Optional `"scope"`: defaults to `"document"` (whole-archive `integrity.json`). Signers MAY declare `{"pages": [1, 2]}` to indicate page-specific sign-off; however, because `integrity.json` covers the whole archive, extracting or deleting pages from any signed `.folio` breaks the signature—to preserve signatures across multi-document packets, bundle signed `.folio` files intact inside `attachments/` (Binder mode).
+- Changing **any single byte** of any hashed file (including `overlays/*` and `attachments/*`) invalidates both `integrity.json` and all signatures—making incremental-update shadow attacks and post-signing overlay spoofing impossible.
 
 ### 11.3 Optional Confidentiality Wrapper (`.folio.enc` or Sealed Outer Envelope)
 Folio rejects honor-system DRM flags (such as "disable printing" or "disable copying"). When confidentiality is required, the entire `.folio` archive is wrapped in a single authenticated encryption envelope:

@@ -131,7 +131,14 @@ JsonValue manifest_to_json(const Manifest& m) {
         o["subject"] = std::move(arr);
     }
     if (m.rights) o["rights"] = *m.rights;
+    if (m.status) o["status"] = *m.status;
+    if (m.revision) o["revision"] = *m.revision;
     if (m.supersedes) o["supersedes"] = *m.supersedes;
+    if (!m.attachments.empty()) {
+        JsonValue::Array arr;
+        for (const auto& a : m.attachments) arr.emplace_back(a);
+        o["attachments"] = std::move(arr);
+    }
 
     JsonValue::Object fonts_obj;
     for (const auto& [fid, fd] : m.fonts) {
@@ -151,6 +158,7 @@ JsonValue manifest_to_json(const Manifest& m) {
         po["width"] = p.width;
         po["height"] = p.height;
         po["bleed"] = p.bleed;
+        if (p.scale) po["scale"] = *p.scale;
         pages_arr.emplace_back(std::move(po));
     }
     o["pages"] = std::move(pages_arr);
@@ -183,7 +191,14 @@ Result<Manifest> manifest_from_json(const JsonValue& j) {
     if (const auto* v = j.get("icc_profile"); v && v->is_string()) m.icc_profile = v->as_string();
     if (const auto* v = j.get("description"); v && v->is_string()) m.description = v->as_string();
     if (const auto* v = j.get("rights"); v && v->is_string()) m.rights = v->as_string();
+    if (const auto* v = j.get("status"); v && v->is_string()) m.status = v->as_string();
+    if (const auto* v = j.get("revision"); v && v->is_string()) m.revision = v->as_string();
     if (const auto* v = j.get("supersedes"); v && v->is_string()) m.supersedes = v->as_string();
+    if (const auto* v = j.get("attachments"); v && v->is_array()) {
+        for (const auto& a : v->as_array()) {
+            if (a.is_string()) m.attachments.push_back(a.as_string());
+        }
+    }
     if (const auto* v = j.get("subject"); v && v->is_array()) {
         for (const auto& s : v->as_array()) {
             if (s.is_string()) m.subject.push_back(s.as_string());
@@ -213,6 +228,7 @@ Result<Manifest> manifest_from_json(const JsonValue& j) {
         if (const auto* w = pj.get("width"); w && w->is_number()) pd.width = w->as_number();
         if (const auto* h = pj.get("height"); h && h->is_number()) pd.height = h->as_number();
         if (const auto* b = pj.get("bleed"); b && b->is_number()) pd.bleed = b->as_number();
+        if (const auto* sc = pj.get("scale"); sc && sc->is_number()) pd.scale = sc->as_number();
         m.pages.push_back(std::move(pd));
     }
     return Result<Manifest>::success(std::move(m));
@@ -396,10 +412,10 @@ void extract_md_impl(const SemanticNode& n, std::string& out) {
     if (n.type == "list") out += "\n";
 }
 
+// Catch-all signing: every file in the archive (including overlays/ and attachments/)
+// is hashed inside integrity.json except integrity.json itself and detached signatures/.
 bool is_excluded_from_integrity(std::string_view name) {
-    return name == "integrity.json" ||
-           name.starts_with("signatures/") ||
-           name.starts_with("overlays/");
+    return name == "integrity.json" || name.starts_with("signatures/");
 }
 
 void collect_utf8_codepoints(std::string_view s, std::set<uint32_t>& out) {
@@ -628,8 +644,11 @@ Result<std::vector<uint8_t>> Document::save_bytes() {
     for (const auto& [path, bytes] : data_files) {
         zip.set_entry(path, bytes, true);
     }
+    for (const auto& [path, ov] : overlays) {
+        zip.set_entry(path, ov, true);
+    }
 
-    // Build canonical integrity.json over all base files
+    // Build canonical integrity.json over ALL files (catch-all, including overlays/)
     JsonValue::Object files_map;
     for (const auto& [name, entry] : zip.entries()) {
         if (is_excluded_from_integrity(name)) continue;
@@ -644,7 +663,6 @@ Result<std::vector<uint8_t>> Document::save_bytes() {
     zip.set_entry("integrity.json", integ_str, true);
 
     for (const auto& [path, sig] : signatures) zip.set_entry(path, sig, true);
-    for (const auto& [path, ov] : overlays) zip.set_entry(path, ov, true);
 
     return zip.write_bytes();
 }

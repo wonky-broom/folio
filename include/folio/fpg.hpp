@@ -12,6 +12,7 @@ namespace folio {
 enum class FpgOpKind {
     Node,
     Artifact,
+    Layer,
     Save,
     Restore,
     Mtx,

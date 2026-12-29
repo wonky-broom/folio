@@ -198,14 +198,15 @@ void test_ed25519_signing_and_multi_sign() {
     check(!trep.valid() && has_issue_code(trep, "SIGNATURE_TAMPER"),
           "editing signed document immediately invalidates signatures");
 
-    // Adding an overlay annotation MUST NOT invalidate base signatures
+    // Catch-all signing rule: adding an overlay AFTER signing MUST invalidate the signature!
     auto doc2 = Document::create_demo();
     check(doc2.sign(signer_a, "Alice", "2026-12-28T12:00:00Z", "01-alice").ok(), "sign doc2");
-    doc2.overlays["overlays/01-note.json"] = R"({"author":"Bob","text":"Looks great!"})";
+    doc2.overlays["overlays/01-note.json"] = R"({"author":"Bob","text":"Post-sign markup"})";
     auto ov_bytes = doc2.save_bytes();
-    check(ov_bytes.ok(), "save signed doc with overlay");
+    check(ov_bytes.ok(), "save signed doc with post-signing overlay");
     auto ov_rep = Document::validate_bytes(ov_bytes.value().data(), ov_bytes.value().size());
-    check(ov_rep.valid(), "overlay annotation preserves base document signature");
+    check(!ov_rep.valid() && has_issue_code(ov_rep, "SIGNATURE_TAMPER"),
+          "catch-all signing: adding post-signing overlay invalidates signature");
 }
 
 void test_markdown_compiler() {
@@ -381,6 +382,25 @@ void test_nfc_and_binary_asset_guards() {
     doc_v12.manifest.folio = "2.0";
     check(!doc_v12.validate().valid() && has_issue_code(doc_v12.validate(), "MANIFEST_VERSION"),
           "forward-compat: rejects breaking 2.0 major revision");
+
+    // Layers (#layer), CAD page scale, lifecycle status/revision, and Binder attachments
+    auto doc_cad = Document::create_demo();
+    doc_cad.manifest.status = "approved";
+    doc_cad.manifest.revision = "Rev C";
+    doc_cad.manifest.attachments = {"attachments/sub.folio"};
+    doc_cad.manifest.pages[0].scale = 50.0;
+    doc_cad.pages[0].ops.insert(doc_cad.pages[0].ops.begin(),
+                                FpgOp{FpgOpKind::Layer, 0, "structural", "", {}, {}});
+    auto cad_bytes = doc_cad.save_bytes();
+    check(cad_bytes.ok(), "CAD/lifecycle document saves cleanly");
+    auto cad_loaded = Document::load_bytes(cad_bytes.value().data(), cad_bytes.value().size());
+    check(cad_loaded.ok() && cad_loaded.value().manifest.status == "approved" &&
+              cad_loaded.value().manifest.revision == "Rev C" &&
+              cad_loaded.value().manifest.pages[0].scale == 50.0 &&
+              cad_loaded.value().manifest.attachments.size() == 1 &&
+              cad_loaded.value().pages[0].ops[0].kind == FpgOpKind::Layer &&
+              cad_loaded.value().pages[0].ops[0].str_arg == "structural",
+          "round-trips #layer, page scale, lifecycle status/revision, and binder attachments");
 }
 
 }  // namespace

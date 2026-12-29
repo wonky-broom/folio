@@ -206,6 +206,10 @@ Result<FpgPage> FpgPage::parse(std::string_view src) {
             if (t.size() != 2 || !is_valid_artifact_role(t[1])) return fail("Invalid #artifact role");
             op.kind = FpgOpKind::Artifact;
             op.str_arg = t[1];
+        } else if (cmd == "#layer") {
+            if (t.size() != 2 || t[1].empty()) return fail("#layer requires 1 layer name");
+            op.kind = FpgOpKind::Layer;
+            op.str_arg = t[1];
         } else if (cmd == "save") {
             if (t.size() != 1) return fail("save takes no arguments");
             op.kind = FpgOpKind::Save;
@@ -362,6 +366,7 @@ std::string FpgPage::serialize() const {
         switch (op.kind) {
             case FpgOpKind::Node: out += "\n#node " + op.str_arg + "\n"; break;
             case FpgOpKind::Artifact: out += "\n#artifact " + op.str_arg + "\n"; break;
+            case FpgOpKind::Layer: out += "#layer " + op.str_arg + "\n"; break;
             case FpgOpKind::Save: out += "save\n"; break;
             case FpgOpKind::Restore: out += "restore\n"; break;
             case FpgOpKind::Mtx:
