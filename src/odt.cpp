@@ -40,6 +40,10 @@ struct XmlNode {
         return (it != attrs.end()) ? it->second : def;
     }
 
+    bool has_attr(const std::string& k) const {
+        return attrs.find(k) != attrs.end();
+    }
+
     const XmlNode* find_first(std::string_view local_tag) const {
         for (const auto& ch : children) {
             if (!ch.is_text && ch.tag == local_tag) return &ch;
@@ -48,6 +52,13 @@ struct XmlNode {
             if (!ch.is_text) {
                 if (const auto* r = ch.find_first(local_tag)) return r;
             }
+        }
+        return nullptr;
+    }
+
+    const XmlNode* find_direct(std::string_view local_tag) const {
+        for (const auto& ch : children) {
+            if (!ch.is_text && ch.tag == local_tag) return &ch;
         }
         return nullptr;
     }
@@ -168,13 +179,11 @@ private:
             }
             pos_ = lt;
 
-            // Comments
             if (s_.substr(pos_, 4) == "<!--") {
                 size_t end = s_.find("-->", pos_ + 4);
                 pos_ = (end == std::string_view::npos) ? s_.size() : (end + 3);
                 continue;
             }
-            // CDATA
             if (s_.substr(pos_, 9) == "<![CDATA[") {
                 size_t end = s_.find("]]>", pos_ + 9);
                 if (end == std::string_view::npos) { pos_ = s_.size(); return; }
@@ -185,21 +194,18 @@ private:
                 pos_ = end + 3;
                 continue;
             }
-            // Processing instruction or DOCTYPE
             if (pos_ + 1 < s_.size() && (s_[pos_ + 1] == '?' || s_[pos_ + 1] == '!')) {
                 size_t gt = s_.find('>', pos_ + 2);
                 pos_ = (gt == std::string_view::npos) ? s_.size() : (gt + 1);
                 continue;
             }
-            // Closing tag
             if (pos_ + 1 < s_.size() && s_[pos_ + 1] == '/') {
                 size_t gt = s_.find('>', pos_ + 2);
                 pos_ = (gt == std::string_view::npos) ? s_.size() : (gt + 1);
                 return;
             }
 
-            // Opening tag
-            ++pos_;  // skip '<'
+            ++pos_;
             std::string_view qname = read_name();
             if (qname.empty()) {
                 err_ = "Empty XML tag name";
@@ -250,7 +256,7 @@ private:
 };
 
 // ============================================================================
-// 2. ODF Units, Colors & Style Inheritance
+// 2. ODF Units, Colors, Borders & Style Inheritance
 // ============================================================================
 std::optional<double> parse_length_mm(const std::string& s) {
     if (s.empty()) return std::nullopt;
@@ -259,6 +265,7 @@ std::optional<double> parse_length_mm(const std::string& s) {
     if (end == s.c_str() || !std::isfinite(v)) return std::nullopt;
     std::string unit(end);
     while (!unit.empty() && unit.front() == ' ') unit.erase(unit.begin());
+    while (!unit.empty() && unit.back() == ' ') unit.pop_back();
     if (unit == "mm") return v;
     if (unit == "cm") return v * 10.0;
     if (unit == "in") return v * 25.4;
@@ -281,6 +288,33 @@ std::optional<std::array<double, 3>> parse_hex_color(const std::string& s) {
     return std::array<double, 3>{r / 255.0, g / 255.0, b / 255.0};
 }
 
+struct BorderEdge {
+    bool visible = false;
+    double width_mm = 0.25;
+    std::array<double, 3> color{0.15, 0.15, 0.18};
+};
+
+std::optional<BorderEdge> parse_border(const std::string& s) {
+    if (s.empty()) return std::nullopt;
+    if (s == "none") return BorderEdge{false, 0.0, {0, 0, 0}};
+    BorderEdge b;
+    b.visible = true;
+    std::istringstream iss(s);
+    std::string tok;
+    while (iss >> tok) {
+        if (tok == "none") {
+            b.visible = false;
+            return b;
+        }
+        if (auto w = parse_length_mm(tok)) {
+            b.width_mm = std::clamp(*w, 0.12, 2.0);
+        } else if (auto c = parse_hex_color(tok)) {
+            b.color = *c;
+        }
+    }
+    return b;
+}
+
 struct OdfStyle {
     std::string parent;
     std::optional<bool> bold;
@@ -289,6 +323,18 @@ struct OdfStyle {
     std::optional<std::array<double, 3>> color;
     std::optional<std::array<double, 3>> bg_color;
     std::optional<std::string> align;  // left | center | right | justify
+    std::optional<double> margin_top_mm;
+    std::optional<double> margin_bottom_mm;
+    std::optional<double> margin_left_mm;
+    std::optional<double> col_width_mm;
+    std::optional<double> table_width_mm;
+    std::optional<double> min_row_height_mm;
+    std::optional<double> padding_mm;
+    std::optional<BorderEdge> border_top;
+    std::optional<BorderEdge> border_bottom;
+    std::optional<BorderEdge> border_left;
+    std::optional<BorderEdge> border_right;
+    std::optional<std::string> wrap;
     bool break_before_page = false;
     bool mono = false;
 };
@@ -297,22 +343,91 @@ struct ResolvedStyle {
     bool bold = false;
     bool italic = false;
     bool mono = false;
-    double font_size_mm = 3.7;
-    std::array<double, 3> color{0.10, 0.11, 0.14};
+    double font_size_mm = 3.88;  // ~11pt default
+    std::array<double, 3> color{0.08, 0.09, 0.11};
     std::optional<std::array<double, 3>> bg_color;
     std::string align = "left";
+    double margin_top_mm = 0.0;
+    double margin_bottom_mm = 2.0;
+    double margin_left_mm = 0.0;
+    double col_width_mm = 0.0;
+    double table_width_mm = 0.0;
+    double min_row_height_mm = 0.0;
+    double padding_mm = 1.2;
+    BorderEdge border_top;
+    BorderEdge border_bottom;
+    BorderEdge border_left;
+    BorderEdge border_right;
+    std::string wrap = "none";
     bool break_before_page = false;
 };
 
 class StyleSheet {
 public:
     std::map<std::string, OdfStyle> styles;
+    ResolvedStyle default_para;
     double page_w_mm = 210.0;
     double page_h_mm = 297.0;
     double margin_l_mm = 20.0;
     double margin_r_mm = 20.0;
     double margin_t_mm = 20.0;
     double margin_b_mm = 20.0;
+
+    void parse_style_children(const XmlNode& ch, OdfStyle& st) {
+        for (const auto& p : ch.children) {
+            if (p.is_text) continue;
+            if (p.tag == "text-properties") {
+                std::string fw = p.attr("font-weight");
+                if (fw == "bold" || fw == "700" || fw == "600" || fw == "800" || fw == "900") st.bold = true;
+                else if (fw == "normal" || fw == "400" || fw == "300") st.bold = false;
+                std::string fs = p.attr("font-style");
+                if (fs == "italic" || fs == "oblique") st.italic = true;
+                else if (fs == "normal") st.italic = false;
+                if (auto sz = parse_length_mm(p.attr("font-size")); sz && *sz >= 1.5 && *sz <= 36.0) {
+                    st.font_size_mm = *sz;
+                }
+                if (auto c = parse_hex_color(p.attr("color"))) st.color = *c;
+                std::string fn = p.attr("font-name");
+                if (fn.find("Mono") != std::string::npos || fn.find("Courier") != std::string::npos) {
+                    st.mono = true;
+                }
+            } else if (p.tag == "paragraph-properties") {
+                if (auto bg = parse_hex_color(p.attr("background-color"))) st.bg_color = *bg;
+                std::string al = p.attr("text-align");
+                if (al == "center" || al == "end" || al == "right" || al == "left" || al == "start") {
+                    st.align = (al == "end") ? "right" : ((al == "start") ? "left" : al);
+                }
+                if (auto mt = parse_length_mm(p.attr("margin-top")); mt && *mt >= 0.0 && *mt < 60.0) st.margin_top_mm = *mt;
+                if (auto mb = parse_length_mm(p.attr("margin-bottom")); mb && *mb >= 0.0 && *mb < 60.0) st.margin_bottom_mm = *mb;
+                if (auto ml = parse_length_mm(p.attr("margin-left")); ml && *ml >= 0.0 && *ml < 100.0) st.margin_left_mm = *ml;
+                if (p.attr("break-before") == "page") st.break_before_page = true;
+            } else if (p.tag == "table-properties") {
+                if (p.attr("break-before") == "page") st.break_before_page = true;
+                if (auto w = parse_length_mm(p.attr("width")); w && *w > 5.0) st.table_width_mm = *w;
+            } else if (p.tag == "table-column-properties") {
+                if (auto w = parse_length_mm(p.attr("column-width")); w && *w > 1.0) st.col_width_mm = *w;
+            } else if (p.tag == "table-row-properties") {
+                if (auto h = parse_length_mm(p.attr("min-row-height")); h && *h > 0.0) st.min_row_height_mm = *h;
+                if (auto h = parse_length_mm(p.attr("row-height")); h && *h > 0.0) st.min_row_height_mm = *h;
+            } else if (p.tag == "table-cell-properties") {
+                if (auto bg = parse_hex_color(p.attr("background-color"))) st.bg_color = *bg;
+                if (auto pad = parse_length_mm(p.attr("padding")); pad && *pad >= 0.0 && *pad < 20.0) st.padding_mm = *pad;
+                if (auto b = parse_border(p.attr("border"))) {
+                    st.border_top = st.border_bottom = st.border_left = st.border_right = *b;
+                }
+                if (auto b = parse_border(p.attr("border-top"))) st.border_top = *b;
+                if (auto b = parse_border(p.attr("border-bottom"))) st.border_bottom = *b;
+                if (auto b = parse_border(p.attr("border-left"))) st.border_left = *b;
+                if (auto b = parse_border(p.attr("border-right"))) st.border_right = *b;
+            } else if (p.tag == "graphic-properties") {
+                if (auto bg = parse_hex_color(p.attr("background-color"))) st.bg_color = *bg;
+                if (p.has_attr("wrap")) st.wrap = p.attr("wrap");
+                if (auto b = parse_border(p.attr("border"))) {
+                    st.border_top = st.border_bottom = st.border_left = st.border_right = *b;
+                }
+            }
+        }
+    }
 
     void collect_from(const XmlNode& root) {
         for (const auto& ch : root.children) {
@@ -324,37 +439,19 @@ public:
                 if (auto v = parse_length_mm(ch.attr("margin-right")); v && *v >= 5.0 && *v < 80.0) margin_r_mm = *v;
                 if (auto v = parse_length_mm(ch.attr("margin-top")); v && *v >= 5.0 && *v < 80.0) margin_t_mm = *v;
                 if (auto v = parse_length_mm(ch.attr("margin-bottom")); v && *v >= 5.0 && *v < 80.0) margin_b_mm = *v;
+            } else if (ch.tag == "default-style" && ch.attr("family") == "paragraph") {
+                OdfStyle ds;
+                parse_style_children(ch, ds);
+                if (ds.font_size_mm) default_para.font_size_mm = *ds.font_size_mm;
+                if (ds.color) default_para.color = *ds.color;
+                if (ds.bold) default_para.bold = *ds.bold;
+                if (ds.italic) default_para.italic = *ds.italic;
             } else if (ch.tag == "style") {
                 std::string name = ch.attr("name");
                 if (!name.empty()) {
                     OdfStyle st;
                     st.parent = ch.attr("parent-style-name");
-                    for (const auto& p : ch.children) {
-                        if (p.is_text) continue;
-                        if (p.tag == "text-properties") {
-                            std::string fw = p.attr("font-weight");
-                            if (fw == "bold" || fw == "700" || fw == "600" || fw == "800") st.bold = true;
-                            else if (fw == "normal" || fw == "400") st.bold = false;
-                            std::string fs = p.attr("font-style");
-                            if (fs == "italic" || fs == "oblique") st.italic = true;
-                            else if (fs == "normal") st.italic = false;
-                            if (auto sz = parse_length_mm(p.attr("font-size")); sz && *sz >= 1.5 && *sz <= 24.0) {
-                                st.font_size_mm = *sz;
-                            }
-                            if (auto c = parse_hex_color(p.attr("color"))) st.color = *c;
-                            std::string fn = p.attr("font-name");
-                            if (fn.find("Mono") != std::string::npos || fn.find("Courier") != std::string::npos) {
-                                st.mono = true;
-                            }
-                        } else if (p.tag == "paragraph-properties" || p.tag == "table-cell-properties") {
-                            if (auto bg = parse_hex_color(p.attr("background-color"))) st.bg_color = *bg;
-                            std::string al = p.attr("text-align");
-                            if (al == "center" || al == "end" || al == "right" || al == "left" || al == "start") {
-                                st.align = (al == "end") ? "right" : ((al == "start") ? "left" : al);
-                            }
-                            if (p.attr("break-before") == "page") st.break_before_page = true;
-                        }
-                    }
+                    parse_style_children(ch, st);
                     styles[name] = std::move(st);
                 }
             }
@@ -362,7 +459,7 @@ public:
         }
     }
 
-    ResolvedStyle resolve(const std::string& name, const ResolvedStyle& base = ResolvedStyle{}) const {
+    ResolvedStyle resolve(const std::string& name, const ResolvedStyle& base) const {
         if (name.empty()) return base;
         std::vector<const OdfStyle*> chain;
         std::string cur = name;
@@ -382,14 +479,30 @@ public:
             if (s->color) out.color = *s->color;
             if (s->bg_color) out.bg_color = *s->bg_color;
             if (s->align) out.align = *s->align;
+            if (s->margin_top_mm) out.margin_top_mm = *s->margin_top_mm;
+            if (s->margin_bottom_mm) out.margin_bottom_mm = *s->margin_bottom_mm;
+            if (s->margin_left_mm) out.margin_left_mm = *s->margin_left_mm;
+            if (s->col_width_mm) out.col_width_mm = *s->col_width_mm;
+            if (s->table_width_mm) out.table_width_mm = *s->table_width_mm;
+            if (s->min_row_height_mm) out.min_row_height_mm = *s->min_row_height_mm;
+            if (s->padding_mm) out.padding_mm = *s->padding_mm;
+            if (s->border_top) out.border_top = *s->border_top;
+            if (s->border_bottom) out.border_bottom = *s->border_bottom;
+            if (s->border_left) out.border_left = *s->border_left;
+            if (s->border_right) out.border_right = *s->border_right;
+            if (s->wrap) out.wrap = *s->wrap;
             if (s->break_before_page) out.break_before_page = true;
         }
         return out;
     }
+
+    ResolvedStyle resolve(const std::string& name) const {
+        return resolve(name, default_para);
+    }
 };
 
 // ============================================================================
-// 3. Font Metrics & Layout Engine
+// 3. Font Metrics, Glyph Sanitization & Layout Engine
 // ============================================================================
 struct FontMetrics {
     std::map<std::string, stbtt_fontinfo> fonts;
@@ -401,6 +514,43 @@ struct FontMetrics {
         if (!stbtt_InitFont(&fi, bytes.data(), 0)) return;
         fonts[id] = fi;
         scales[id] = double(stbtt_ScaleForMappingEmToPixels(&fi, 1.0f));
+    }
+
+    std::string sanitize_for_font(const std::string& fid, std::string_view utf8) const {
+        auto it = fonts.find(fid);
+        const stbtt_fontinfo* fi = (it != fonts.end()) ? &it->second : nullptr;
+        std::string out;
+        out.reserve(utf8.size());
+        size_t i = 0;
+        while (i < utf8.size()) {
+            uint32_t cp = 0;
+            size_t adv_b = 1;
+            unsigned char c = static_cast<unsigned char>(utf8[i]);
+            if (c < 0x80) { cp = c; adv_b = 1; }
+            else if ((c & 0xE0) == 0xC0 && i + 1 < utf8.size()) {
+                cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(utf8[i + 1]) & 0x3F); adv_b = 2;
+            } else if ((c & 0xF0) == 0xE0 && i + 2 < utf8.size()) {
+                cp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(utf8[i + 1]) & 0x3F) << 6) |
+                     (static_cast<unsigned char>(utf8[i + 2]) & 0x3F); adv_b = 3;
+            } else if ((c & 0xF8) == 0xF0 && i + 3 < utf8.size()) {
+                cp = ((c & 0x07) << 18) | ((static_cast<unsigned char>(utf8[i + 1]) & 0x3F) << 12) |
+                     ((static_cast<unsigned char>(utf8[i + 2]) & 0x3F) << 6) |
+                     (static_cast<unsigned char>(utf8[i + 3]) & 0x3F); adv_b = 4;
+            } else { cp = ' '; adv_b = 1; }
+            i += adv_b;
+
+            if (cp == 0x00A0) {
+                out.push_back(' ');
+                continue;
+            }
+            if ((cp == 0x13C2 || cp == 0x13C3) && fi && stbtt_FindGlyphIndex(fi, int(cp)) == 0) {
+                // Stylized Cherokee 'Ꮓ' used as Latin 'Z' when font lacks Cherokee block
+                out.push_back('Z');
+                continue;
+            }
+            append_utf8_cp(out, cp);
+        }
+        return out;
     }
 
     double measure_mm(const std::string& fid, double size_mm, std::string_view utf8) const {
@@ -435,14 +585,36 @@ struct FontMetrics {
 struct InlineRun {
     std::string text;
     std::string font_id = "f_body";
-    double size_mm = 3.7;
-    std::array<double, 3> color{0.10, 0.11, 0.14};
+    double size_mm = 3.88;
+    std::array<double, 3> color{0.08, 0.09, 0.11};
+    bool is_line_break = false;
 };
 
 struct HeaderLogo {
     std::string asset_path;
     double w_mm = 28.0;
     double h_mm = 10.0;
+};
+
+struct PageFooterSpec {
+    bool present = false;
+    std::string left_text;
+    bool has_page_number = false;
+};
+
+struct PageFrameSpec {
+    const XmlNode* node = nullptr;
+    int anchor_page = 1;
+    double x_mm = 20.0;
+    double y_mm = 20.0;
+    double w_mm = 160.0;
+    double min_h_mm = 0.0;
+    bool wrap_none = true;
+};
+
+struct ExclusionBand {
+    double y0 = 0.0;
+    double y1 = 0.0;
 };
 
 std::string trim_str(std::string_view s) {
@@ -472,16 +644,18 @@ std::string collect_plain_text(const XmlNode& n) {
 
 std::string pick_font_id(const ResolvedStyle& rs) {
     if (rs.mono) return "f_mono";
+    if (rs.bold && rs.italic) return "f_bold_italic";
     if (rs.bold) return "f_bold";
     if (rs.italic) return "f_italic";
     return "f_body";
 }
 
 void collect_runs_rec(const XmlNode& n, const StyleSheet& ss, const ResolvedStyle& cur,
-                      std::vector<InlineRun>& out) {
+                      const FontMetrics& metrics, std::vector<InlineRun>& out) {
     if (n.is_text) {
         if (!n.text.empty()) {
-            out.push_back(InlineRun{n.text, pick_font_id(cur), cur.font_size_mm, cur.color});
+            std::string fid = pick_font_id(cur);
+            out.push_back(InlineRun{metrics.sanitize_for_font(fid, n.text), fid, cur.font_size_mm, cur.color, false});
         }
         return;
     }
@@ -490,25 +664,32 @@ void collect_runs_rec(const XmlNode& n, const StyleSheet& ss, const ResolvedStyl
     }
     if (n.tag == "s") {
         int c = std::max(1, std::atoi(n.attr("c", "1").c_str()));
-        out.push_back(InlineRun{std::string(size_t(std::min(c, 8)), ' '), pick_font_id(cur), cur.font_size_mm, cur.color});
+        out.push_back(InlineRun{std::string(size_t(std::min(c, 8)), ' '), pick_font_id(cur), cur.font_size_mm, cur.color, false});
         return;
     }
-    if (n.tag == "tab" || n.tag == "line-break") {
-        out.push_back(InlineRun{" ", pick_font_id(cur), cur.font_size_mm, cur.color});
+    if (n.tag == "tab") {
+        out.push_back(InlineRun{" ", pick_font_id(cur), cur.font_size_mm, cur.color, false});
+        return;
+    }
+    if (n.tag == "line-break") {
+        out.push_back(InlineRun{"", pick_font_id(cur), cur.font_size_mm, cur.color, true});
         return;
     }
     ResolvedStyle next = cur;
     std::string sn = n.attr("style-name");
     if (!sn.empty()) next = ss.resolve(sn, cur);
-    if (n.tag == "a") next.color = {0.10, 0.31, 0.72};
+    if (n.tag == "a") next.color = {0.06, 0.28, 0.68};
     for (const auto& ch : n.children) {
-        collect_runs_rec(ch, ss, next, out);
+        collect_runs_rec(ch, ss, next, metrics, out);
     }
 }
 
 std::string runs_to_plain(const std::vector<InlineRun>& runs) {
     std::string out;
-    for (const auto& r : runs) out += r.text;
+    for (const auto& r : runs) {
+        if (r.is_line_break) out.push_back(' ');
+        else out += r.text;
+    }
     return trim_str(normalize_whitespace(out));
 }
 
@@ -533,19 +714,119 @@ std::vector<uint8_t> load_sys_font(const char* path) {
     return buf.empty() ? std::vector<uint8_t>{'O', 'T', 'T', 'O', 0, 1, 0, 0} : buf;
 }
 
+struct WrappedTok {
+    std::string text;
+    std::string fid;
+    double sz;
+    std::array<double, 3> col;
+    double w;
+    bool lead_sp;
+};
+
+struct WrappedLine {
+    std::vector<WrappedTok> toks;
+    double max_sz = 3.6;
+    double line_h = 5.0;
+};
+
+std::vector<WrappedLine> wrap_runs(const std::vector<InlineRun>& runs, const FontMetrics& metrics, double max_w) {
+    std::vector<WrappedLine> lines;
+    auto push_empty_line = [&](double sz) {
+        WrappedLine wl;
+        wl.max_sz = sz;
+        wl.line_h = sz * 1.38;
+        lines.push_back(std::move(wl));
+    };
+
+    // Split runs into segments separated by explicit <text:line-break/>
+    std::vector<std::vector<InlineRun>> segs;
+    segs.emplace_back();
+    for (const auto& r : runs) {
+        if (r.is_line_break) {
+            segs.emplace_back();
+        } else {
+            segs.back().push_back(r);
+        }
+    }
+
+    for (const auto& seg : segs) {
+        std::vector<WrappedTok> toks;
+        bool pending_sp = false;
+        double seg_max_sz = 3.4;
+        for (const auto& r : seg) {
+            double sz = std::clamp(r.size_mm, 2.0, 32.0);
+            if (sz > seg_max_sz) seg_max_sz = sz;
+            size_t i = 0;
+            while (i < r.text.size()) {
+                while (i < r.text.size() && (r.text[i] == ' ' || r.text[i] == '\t' || r.text[i] == '\n' || r.text[i] == '\r')) {
+                    pending_sp = true;
+                    ++i;
+                }
+                if (i >= r.text.size()) break;
+                size_t st = i;
+                while (i < r.text.size() && r.text[i] != ' ' && r.text[i] != '\t' && r.text[i] != '\n' && r.text[i] != '\r') ++i;
+                std::string w = r.text.substr(st, i - st);
+                double wm = metrics.measure_mm(r.font_id, sz, w);
+                toks.push_back(WrappedTok{std::move(w), r.font_id, sz, r.color, wm, pending_sp});
+                pending_sp = false;
+            }
+        }
+        if (toks.empty()) continue;
+
+        double sp_w = metrics.measure_mm("f_body", seg_max_sz, " ");
+        push_empty_line(seg_max_sz);
+        double lw = 0.0;
+        for (size_t i = 0; i < toks.size(); ) {
+            size_t j = i + 1;
+            double cw = toks[i].w;
+            while (j < toks.size() && !toks[j].lead_sp) { cw += toks[j].w; ++j; }
+            double lead = (!lines.back().toks.empty() && toks[i].lead_sp) ? sp_w : 0.0;
+            if (!lines.back().toks.empty() && lw + lead + cw > max_w) {
+                push_empty_line(seg_max_sz);
+                lw = 0.0;
+                lead = 0.0;
+            }
+            for (size_t k = i; k < j; ++k) {
+                double tlead = (k == i) ? lead : 0.0;
+                if (!lines.back().toks.empty() && lw + tlead + toks[k].w > max_w + 1.0) {
+                    push_empty_line(seg_max_sz);
+                    lw = 0.0;
+                    tlead = 0.0;
+                }
+                if (toks[k].sz > lines.back().max_sz) {
+                    lines.back().max_sz = toks[k].sz;
+                    lines.back().line_h = toks[k].sz * 1.38;
+                }
+                lines.back().toks.push_back(toks[k]);
+                lw += tlead + toks[k].w;
+            }
+            i = j;
+        }
+    }
+    return lines;
+}
+
 struct OdtLayout {
     Document& doc;
     const StyleSheet& ss;
     const ZipArchive& odt_zip;
     FontMetrics metrics;
-    std::optional<HeaderLogo> header_logo;
-    std::string footer_left;
-    std::map<std::string, std::string> img_asset_cache;  // odt href -> folio asset path
+
+    bool has_header_first = false;
+    std::optional<HeaderLogo> first_header_logo;
+    std::optional<HeaderLogo> reg_header_logo;
+    PageFooterSpec first_footer;
+    PageFooterSpec reg_footer;
+
+    std::map<int, std::vector<PageFrameSpec>> page_frames;
+    std::map<int, std::vector<ExclusionBand>> page_exclusions;
+    std::map<std::string, std::string> img_asset_cache;
 
     int cur_page = 0;
     double cur_y = 0.0;
     double content_w = 170.0;
     int next_id = 1;
+    bool in_floating_frame = false;
 
     OdtLayout(Document& d, const StyleSheet& s, const ZipArchive& z) : doc(d), ss(s), odt_zip(z) {
         content_w = std::max(60.0, ss.page_w_mm - ss.margin_l_mm - ss.margin_r_mm);
@@ -588,48 +869,149 @@ struct OdtLayout {
         doc.manifest.pages.push_back(PageDescriptor{pbuf, ss.page_w_mm, ss.page_h_mm, 0.0, std::nullopt});
         FpgPage pg;
 
-        // Branded header logo (from ODT header-first / header)
-        if (header_logo && !header_logo->asset_path.empty()) {
-            double lx = ss.page_w_mm - ss.margin_r_mm - header_logo->w_mm;
-            double ly = std::max(6.0, ss.margin_t_mm * 0.35);
+        // First page vs subsequent page header logo
+        const std::optional<HeaderLogo>& logo = (cur_page == 1 && has_header_first) ? first_header_logo : reg_header_logo;
+        if (logo && !logo->asset_path.empty()) {
+            double lx = ss.page_w_mm - ss.margin_r_mm - logo->w_mm;
+            double ly = std::max(6.0, ss.margin_t_mm * 0.45);
             pg.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "header", "", {}, {}});
-            pg.ops.push_back(FpgOp{FpgOpKind::Image, 0, header_logo->asset_path, "",
-                                   {lx, ly, header_logo->w_mm, header_logo->h_mm}, {}});
+            pg.ops.push_back(FpgOp{FpgOpKind::Image, 0, logo->asset_path, "",
+                                   {lx, ly, logo->w_mm, logo->h_mm}, {}});
         }
 
-        // Running footer (left title + right Page N)
-        double fy = ss.page_h_mm - std::max(8.0, ss.margin_b_mm * 0.45);
-        pg.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "footer", "", {}, {}});
-        pg.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_body", "", {2.7}, {}});
-        pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.42, 0.45, 0.50, 1.0}, {}});
-        if (!footer_left.empty()) {
-            pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", footer_left, {ss.margin_l_mm, fy}, {}});
+        // First page vs subsequent page footer
+        const PageFooterSpec& ftr = (cur_page == 1 && first_footer.present) ? first_footer : reg_footer;
+        if (!ftr.left_text.empty() || ftr.has_page_number) {
+            double fy = ss.page_h_mm - std::max(8.0, ss.margin_b_mm * 0.45);
+            pg.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "footer", "", {}, {}});
+            pg.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_body", "", {2.7}, {}});
+            pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.32, 0.35, 0.40, 1.0}, {}});
+            if (!ftr.left_text.empty()) {
+                pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", ftr.left_text, {ss.margin_l_mm, fy}, {}});
+            }
+            if (ftr.has_page_number) {
+                std::string pnum = "Page " + std::to_string(cur_page);
+                double pw = metrics.measure_mm("f_body", 2.7, pnum);
+                pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", pnum, {ss.page_w_mm - ss.margin_r_mm - pw, fy}, {}});
+            }
         }
-        std::string pnum = "Page " + std::to_string(cur_page);
-        double pw = metrics.measure_mm("f_body", 2.7, pnum);
-        pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", pnum, {ss.page_w_mm - ss.margin_r_mm - pw, fy}, {}});
 
         doc.pages.push_back(std::move(pg));
-        cur_y = std::max(ss.margin_t_mm, header_logo ? (std::max(6.0, ss.margin_t_mm * 0.35) + header_logo->h_mm + 5.0) : ss.margin_t_mm);
-    }
+        cur_y = ss.margin_t_mm;
+        if (logo && !logo->asset_path.empty()) {
+            double header_bot = std::max(6.0, ss.margin_t_mm * 0.45) + logo->h_mm + 4.0;
+            if (header_bot > cur_y) cur_y = header_bot;
+        }
 
-    void ensure_space(double h_mm) {
-        if (doc.pages.empty() || cur_y + h_mm > ss.page_h_mm - ss.margin_b_mm) {
-            new_page();
+        // Render any page-anchored frames belonging to this page
+        auto pfit = page_frames.find(cur_page);
+        if (pfit != page_frames.end()) {
+            double saved_y = cur_y;
+            in_floating_frame = true;
+            for (const auto& pf : pfit->second) {
+                double end_y = render_page_frame(pf);
+                if (pf.wrap_none) {
+                    page_exclusions[cur_page].push_back(ExclusionBand{pf.y_mm, std::max(end_y, pf.y_mm + pf.min_h_mm)});
+                }
+            }
+            in_floating_frame = false;
+            cur_y = saved_y;
+            // If a full-width page frame sits right near the top of the page (e.g. letterhead block),
+            // start body flow cleanly below it.
+            if (auto ex_it = page_exclusions.find(cur_page); ex_it != page_exclusions.end()) {
+                for (const auto& ex : ex_it->second) {
+                    if (ex.y0 <= cur_y + 18.0 && ex.y1 + 4.0 < ss.page_h_mm - ss.margin_b_mm - 20.0) {
+                        cur_y = std::max(cur_y, ex.y1 + 4.0);
+                    }
+                }
+            }
         }
     }
 
-    void draw_image_node(const std::string& href, double w_mm, double h_mm, const std::string& alt) {
+    double render_page_frame(const PageFrameSpec& pf) {
+        if (!pf.node) return pf.y_mm;
+        double fx = std::clamp(pf.x_mm, 4.0, ss.page_w_mm - 20.0);
+        double fw = std::min(pf.w_mm, ss.page_w_mm - fx - 4.0);
+        double fy = std::clamp(pf.y_mm, 4.0, ss.page_h_mm - 10.0);
+        double y_cursor = fy;
+        for (const auto& ch : pf.node->children) {
+            if (ch.is_text) continue;
+            if (ch.tag == "image") {
+                std::string href = ch.attr("href");
+                if (!href.empty()) {
+                    y_cursor = draw_image_in_box(href, fw, pf.min_h_mm, pf.node->attr("name"), fx, y_cursor, fw, false);
+                }
+            } else if (ch.tag == "text-box") {
+                for (const auto& tbch : ch.children) {
+                    if (tbch.is_text) continue;
+                    if (tbch.tag == "table") {
+                        y_cursor = draw_table_in_box(tbch, fx, y_cursor, fw, false);
+                    } else if (tbch.tag == "p" || tbch.tag == "h") {
+                        y_cursor = draw_para_in_box(tbch, fx, y_cursor, fw, 0, false);
+                    } else if (tbch.tag == "list") {
+                        for (const auto& li : tbch.children) {
+                            if (!li.is_text && (li.tag == "list-item" || li.tag == "list-header")) {
+                                for (const auto& lp : li.children) {
+                                    if (!lp.is_text && (lp.tag == "p" || lp.tag == "h")) {
+                                        y_cursor = draw_para_in_box(lp, fx, y_cursor, fw, 1, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return std::max(y_cursor, fy + pf.min_h_mm);
+    }
+
+    // Advance cur_y past any wrap-none page-anchored frames overlapping [cur_y, cur_y + h_mm]
+    void ensure_space(double h_mm) {
+        if (in_floating_frame) return;
+        if (doc.pages.empty()) {
+            new_page();
+        }
+        for (int guard = 0; guard < 8; ++guard) {
+            double bot_limit = ss.page_h_mm - ss.margin_b_mm;
+            auto it = page_exclusions.find(cur_page);
+            bool pushed = false;
+            if (it != page_exclusions.end()) {
+                for (const auto& ex : it->second) {
+                    // Check vertical overlap between [cur_y, cur_y + h_mm] and [ex.y0 - 1.5, ex.y1 + 2.0]
+                    if (cur_y + h_mm > ex.y0 - 1.5 && cur_y < ex.y1 + 2.0) {
+                        if (ex.y1 + 3.0 + h_mm <= bot_limit) {
+                            cur_y = ex.y1 + 3.0;
+                            pushed = true;
+                            break;
+                        } else {
+                            new_page();
+                            pushed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (pushed) continue;
+            if (cur_y + h_mm > bot_limit) {
+                new_page();
+                continue;
+            }
+            break;
+        }
+    }
+
+    double draw_image_in_box(const std::string& href, double w_mm, double h_mm, const std::string& alt,
+                             double box_x, double box_y, double box_w, bool allow_paginate) {
         int iw = 0, ih = 0;
         std::string ap = embed_odt_image(href, &iw, &ih);
-        if (ap.empty()) return;
+        if (ap.empty()) return box_y;
         if (w_mm <= 0.0 && iw > 0) w_mm = double(iw) * (25.4 / 96.0);
         if (h_mm <= 0.0 && ih > 0) h_mm = double(ih) * (25.4 / 96.0);
         if (w_mm <= 0.0) w_mm = 60.0;
         if (h_mm <= 0.0) h_mm = 40.0;
         double max_h = std::max(40.0, ss.page_h_mm - ss.margin_t_mm - ss.margin_b_mm - 12.0);
-        if (w_mm > content_w) {
-            double sc = content_w / w_mm;
+        if (w_mm > box_w) {
+            double sc = box_w / w_mm;
             w_mm *= sc;
             h_mm *= sc;
         }
@@ -638,7 +1020,11 @@ struct OdtLayout {
             w_mm *= sc;
             h_mm *= sc;
         }
-        ensure_space(h_mm + 4.0);
+        if (allow_paginate) {
+            cur_y = box_y;
+            ensure_space(h_mm + 4.0);
+            box_y = cur_y;
+        }
         std::string nid = gen_id();
         SemanticNode fig;
         fig.id = nid;
@@ -646,155 +1032,194 @@ struct OdtLayout {
         fig.alt = alt.empty() ? "Embedded image" : alt;
         doc.semantic.children.push_back(std::move(fig));
 
-        double ix = ss.margin_l_mm + (content_w - w_mm) * 0.5;
+        double ix = box_x + (box_w - w_mm) * 0.5;
         auto& pg = doc.pages.back();
         pg.ops.push_back(FpgOp{FpgOpKind::Node, 0, nid, "", {}, {}});
-        pg.ops.push_back(FpgOp{FpgOpKind::Image, 0, ap, "", {ix, cur_y, w_mm, h_mm}, {}});
-        doc.index.nodes[nid].push_back(NodeSpan{cur_page, ix, cur_y, w_mm, h_mm});
-        cur_y += h_mm + 4.0;
+        pg.ops.push_back(FpgOp{FpgOpKind::Image, 0, ap, "", {ix, box_y, w_mm, h_mm}, {}});
+        doc.index.nodes[nid].push_back(NodeSpan{cur_page, ix, box_y, w_mm, h_mm});
+        return box_y + h_mm + 3.0;
     }
 
-    void draw_runs(const std::string& node_id, const std::vector<InlineRun>& runs,
-                   double indent_mm, const std::string& align, double space_after_mm,
-                   bool bullet = false) {
-        struct Tok {
-            std::string text;
-            std::string fid;
-            double sz;
-            std::array<double, 3> col;
-            double w;
-            bool lead_sp;
-        };
-        std::vector<Tok> toks;
-        bool pending_sp = false;
-        double max_sz = 3.6;
-        for (const auto& r : runs) {
-            double sz = std::clamp(r.size_mm, 2.2, 12.0);
-            if (sz > max_sz) max_sz = sz;
-            size_t i = 0;
-            while (i < r.text.size()) {
-                while (i < r.text.size() && (r.text[i] == ' ' || r.text[i] == '\t' || r.text[i] == '\n' || r.text[i] == '\r')) {
-                    pending_sp = true;
-                    ++i;
-                }
-                if (i >= r.text.size()) break;
-                size_t st = i;
-                while (i < r.text.size() && r.text[i] != ' ' && r.text[i] != '\t' && r.text[i] != '\n' && r.text[i] != '\r') ++i;
-                std::string w = r.text.substr(st, i - st);
-                double wm = metrics.measure_mm(r.font_id, sz, w);
-                toks.push_back(Tok{std::move(w), r.font_id, sz, r.color, wm, pending_sp});
-                pending_sp = false;
-            }
+    double draw_wrapped_lines(const std::string& node_id, const std::vector<WrappedLine>& lines,
+                              double box_x, double y, double box_w, const std::string& align,
+                              bool allow_paginate, bool bullet = false, double bullet_x = 0.0) {
+        if (lines.empty()) return y;
+        if (allow_paginate) {
+            cur_y = y;
+            ensure_space(lines[0].line_h);
+            y = cur_y;
         }
-        if (toks.empty()) return;
-
-        double max_w = std::max(30.0, content_w - indent_mm);
-        double sp_w = metrics.measure_mm("f_body", max_sz, " ");
-        std::vector<std::vector<Tok>> lines;
-        lines.emplace_back();
-        double lw = 0.0;
-        for (size_t i = 0; i < toks.size(); ) {
-            size_t j = i + 1;
-            double cw = toks[i].w;
-            while (j < toks.size() && !toks[j].lead_sp) { cw += toks[j].w; ++j; }
-            double lead = (!lines.back().empty() && toks[i].lead_sp) ? sp_w : 0.0;
-            if (!lines.back().empty() && lw + lead + cw > max_w) {
-                lines.emplace_back();
-                lw = 0.0;
-                lead = 0.0;
-            }
-            for (size_t k = i; k < j; ++k) {
-                double tlead = (k == i) ? lead : 0.0;
-                if (!lines.back().empty() &&
-                    ss.margin_l_mm + indent_mm + lw + tlead + toks[k].w > ss.page_w_mm - 2.0) {
-                    lines.emplace_back();
-                    lw = 0.0;
-                    tlead = 0.0;
-                }
-                lines.back().push_back(toks[k]);
-                lw += tlead + toks[k].w;
-            }
-            i = j;
-        }
-
-        double line_h = max_sz * 1.44;
-        ensure_space(line_h);
-
         if (bullet) {
             auto& pg = doc.pages.back();
             pg.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "rule", "", {}, {}});
             pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.15, 0.15, 0.18, 1.0}, {}});
-            pg.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_body", "", {max_sz}, {}});
-            pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", "•",
-                                   {ss.margin_l_mm + std::max(0.0, indent_mm - 4.0), cur_y + max_sz}, {}});
+            pg.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_body", "", {lines[0].max_sz}, {}});
+            pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", "•", {bullet_x, y + lines[0].max_sz}, {}});
         }
 
         int sp_page = cur_page;
-        double sp_y0 = cur_y, sp_y1 = cur_y;
+        double sp_y0 = y, sp_y1 = y;
         auto flush = [&]() {
-            if (sp_y1 > sp_y0) {
-                doc.index.nodes[node_id].push_back(NodeSpan{sp_page, ss.margin_l_mm + indent_mm, sp_y0, max_w, sp_y1 - sp_y0});
+            if (!node_id.empty() && sp_y1 > sp_y0) {
+                doc.index.nodes[node_id].push_back(NodeSpan{sp_page, box_x, sp_y0, box_w, sp_y1 - sp_y0});
             }
         };
 
-        for (const auto& row : lines) {
-            if (cur_y + line_h > ss.page_h_mm - ss.margin_b_mm) {
-                flush();
-                new_page();
-                sp_page = cur_page;
-                sp_y0 = cur_y;
-                sp_y1 = cur_y;
+        for (const auto& wl : lines) {
+            if (allow_paginate) {
+                cur_y = y;
+                ensure_space(wl.line_h);
+                if (cur_page != sp_page) {
+                    flush();
+                    sp_page = cur_page;
+                    sp_y0 = cur_y;
+                    sp_y1 = cur_y;
+                }
+                y = cur_y;
             }
-            // Measure total row width for center/right alignment
+            double sp_w = metrics.measure_mm("f_body", wl.max_sz, " ");
             double row_w = 0.0;
-            for (size_t ti = 0; ti < row.size(); ++ti) {
-                if (ti > 0 && row[ti].lead_sp) row_w += sp_w;
-                row_w += row[ti].w;
+            for (size_t ti = 0; ti < wl.toks.size(); ++ti) {
+                if (ti > 0 && wl.toks[ti].lead_sp) row_w += sp_w;
+                row_w += wl.toks[ti].w;
             }
-            double pen_x = ss.margin_l_mm + indent_mm;
-            if (align == "center" && row_w < max_w) pen_x += (max_w - row_w) * 0.5;
-            else if (align == "right" && row_w < max_w) pen_x += (max_w - row_w);
+            double pen_x = box_x;
+            if (align == "center" && row_w < box_w) pen_x += (box_w - row_w) * 0.5;
+            else if (align == "right" && row_w < box_w) pen_x += (box_w - row_w);
 
             auto& pg = doc.pages.back();
             size_t ti = 0;
-            while (ti < row.size()) {
-                std::string chunk = (ti > 0 && row[ti].lead_sp) ? (" " + row[ti].text) : row[ti].text;
+            while (ti < wl.toks.size()) {
+                std::string chunk = (ti > 0 && wl.toks[ti].lead_sp) ? (" " + wl.toks[ti].text) : wl.toks[ti].text;
                 size_t tj = ti + 1;
-                while (tj < row.size() && row[tj].fid == row[ti].fid &&
-                       std::fabs(row[tj].sz - row[ti].sz) < 0.05 && row[tj].col == row[ti].col) {
-                    if (row[tj].lead_sp) chunk.push_back(' ');
-                    chunk += row[tj].text;
+                while (tj < wl.toks.size() && wl.toks[tj].fid == wl.toks[ti].fid &&
+                       std::fabs(wl.toks[tj].sz - wl.toks[ti].sz) < 0.05 && wl.toks[tj].col == wl.toks[ti].col) {
+                    if (wl.toks[tj].lead_sp) chunk.push_back(' ');
+                    chunk += wl.toks[tj].text;
                     ++tj;
                 }
-                double cw = metrics.measure_mm(row[ti].fid, row[ti].sz, chunk);
-                double fsz = row[ti].sz;
-                if (pen_x + cw > ss.page_w_mm - 2.0 && cw > 0.0) {
-                    double avail = std::max(10.0, ss.page_w_mm - 2.0 - pen_x);
+                double cw = metrics.measure_mm(wl.toks[ti].fid, wl.toks[ti].sz, chunk);
+                double fsz = wl.toks[ti].sz;
+                double right_edge = std::min(ss.page_w_mm - 2.0, box_x + box_w + 1.5);
+                if (pen_x + cw > right_edge && cw > 0.0) {
+                    double avail = std::max(8.0, right_edge - pen_x);
                     fsz = std::max(kMinVisibleFontMm + 0.3, fsz * (avail / cw));
-                    cw = metrics.measure_mm(row[ti].fid, fsz, chunk);
+                    cw = metrics.measure_mm(wl.toks[ti].fid, fsz, chunk);
                 }
-                pg.ops.push_back(FpgOp{FpgOpKind::Node, 0, node_id, "", {}, {}});
-                pg.ops.push_back(FpgOp{FpgOpKind::Font, 0, row[ti].fid, "", {fsz}, {}});
-                pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {row[ti].col[0], row[ti].col[1], row[ti].col[2], 1.0}, {}});
-                pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", chunk, {pen_x, cur_y + max_sz}, {}});
+                if (!node_id.empty()) {
+                    pg.ops.push_back(FpgOp{FpgOpKind::Node, 0, node_id, "", {}, {}});
+                }
+                pg.ops.push_back(FpgOp{FpgOpKind::Font, 0, wl.toks[ti].fid, "", {fsz}, {}});
+                pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {wl.toks[ti].col[0], wl.toks[ti].col[1], wl.toks[ti].col[2], 1.0}, {}});
+                pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", chunk, {pen_x, y + wl.max_sz}, {}});
                 pen_x += cw;
                 ti = tj;
             }
-            cur_y += line_h;
-            sp_y1 = cur_y;
+            y += wl.line_h;
+            sp_y1 = y;
         }
         flush();
-        cur_y += space_after_mm;
+        return y;
     }
 
-    void draw_table(const XmlNode& tbl_node) {
-        struct CellData {
-            std::string text;
-            bool bold = false;
-            std::optional<std::array<double, 3>> bg;
+    double draw_para_in_box(const XmlNode& ch, double box_x, double y, double box_w,
+                            int list_depth, bool allow_paginate) {
+        ResolvedStyle rs = ss.resolve(ch.attr("style-name"));
+        if (allow_paginate && rs.break_before_page && !doc.pages.empty() && y > ss.margin_t_mm + 5.0) {
+            new_page();
+            y = cur_y;
+        }
+        for (const auto& sub : ch.children) {
+            if (!sub.is_text && sub.tag == "frame") {
+                double fw = parse_length_mm(sub.attr("width")).value_or(0.0);
+                double fh = parse_length_mm(sub.attr("height")).value_or(0.0);
+                if (const auto* im = sub.find_direct("image")) {
+                    y = draw_image_in_box(im->attr("href"), fw, fh, sub.attr("name"), box_x, y, box_w, allow_paginate);
+                }
+            }
+        }
+        if (ch.tag == "h") {
+            int lvl = std::clamp(std::atoi(ch.attr("outline-level", "1").c_str()), 1, 6);
+            static constexpr double kHSizes[6] = {6.6, 5.2, 4.5, 4.1, 3.8, 3.6};
+            if (!ss.styles.count(ch.attr("style-name")) || !ss.styles.at(ch.attr("style-name")).font_size_mm) {
+                rs.font_size_mm = kHSizes[lvl - 1];
+            }
+            rs.bold = true;
+        }
+        std::vector<InlineRun> runs;
+        collect_runs_rec(ch, ss, rs, metrics, runs);
+        std::string plain = runs_to_plain(runs);
+        if (plain.empty()) {
+            return y + std::max(2.5, rs.font_size_mm * 1.1);
+        }
+        std::string nid = gen_id();
+        SemanticNode sn;
+        sn.id = nid;
+        if (ch.tag == "h") {
+            int lvl = std::clamp(std::atoi(ch.attr("outline-level", "1").c_str()), 1, 6);
+            sn.type = "h" + std::to_string(lvl);
+        } else {
+            sn.type = (list_depth > 0) ? "item" : "p";
+        }
+        sn.text = plain;
+        doc.semantic.children.push_back(std::move(sn));
+
+        double indent = (list_depth > 0) ? (5.5 * double(list_depth)) : std::min(rs.margin_left_mm, box_w * 0.4);
+        double max_w = std::max(20.0, box_w - indent);
+        auto lines = wrap_runs(runs, metrics, max_w);
+        if (rs.margin_top_mm > 0.0 && y > ss.margin_t_mm + 2.0) {
+            y += std::min(rs.margin_top_mm, 8.0);
+        }
+        y = draw_wrapped_lines(nid, lines, box_x + indent, y, max_w, rs.align, allow_paginate,
+                               list_depth > 0, box_x + std::max(0.0, indent - 4.0));
+        double after = (ch.tag == "h") ? std::max(1.8, rs.margin_bottom_mm)
+                                       : ((list_depth > 0) ? 1.1 : std::max(1.4, rs.margin_bottom_mm));
+        return y + std::min(after, 8.0);
+    }
+
+    double draw_table_in_box(const XmlNode& tbl_node, double box_x, double y, double box_w, bool allow_paginate) {
+        ResolvedStyle tbl_st = ss.resolve(tbl_node.attr("style-name"));
+        if (allow_paginate && tbl_st.break_before_page && !doc.pages.empty()) {
+            // Only break if we're not already at the top of a fresh page (or if page 1 has a cover frame!)
+            bool has_page_content = (y > ss.margin_t_mm + 2.0) || page_exclusions.count(cur_page) > 0;
+            if (has_page_content) {
+                new_page();
+                y = cur_y;
+            }
+        }
+
+        // 1. Collect explicit column widths from <table:table-column>
+        std::vector<double> explicit_col_w;
+        for (const auto& ch : tbl_node.children) {
+            if (!ch.is_text && ch.tag == "table-column") {
+                int rep = std::clamp(std::atoi(ch.attr("number-columns-repeated", "1").c_str()), 1, 32);
+                ResolvedStyle cs = ss.resolve(ch.attr("style-name"));
+                for (int r = 0; r < rep; ++r) explicit_col_w.push_back(cs.col_width_mm);
+            }
+        }
+
+        struct CellPara {
+            std::vector<InlineRun> runs;
+            std::string plain;
+            std::string align = "left";
+            double margin_bottom = 0.8;
+            double empty_h = 0.0;
         };
-        std::vector<std::vector<CellData>> rows;
-        size_t max_cols = 0;
+        struct CellData {
+            std::vector<CellPara> paras;
+            std::string full_text;
+            int colspan = 1;
+            double pad = 1.2;
+            std::optional<std::array<double, 3>> bg;
+            BorderEdge b_top, b_bot, b_left, b_right;
+        };
+        struct RowData {
+            std::vector<CellData> cells;
+            double min_h_mm = 0.0;
+        };
+
+        std::vector<RowData> rows;
+        size_t max_cols = explicit_col_w.size();
 
         auto collect_rows = [&](const XmlNode& container, auto& self_ref) -> void {
             for (const auto& ch : container.children) {
@@ -802,163 +1227,216 @@ struct OdtLayout {
                 if (ch.tag == "table-header-rows") {
                     self_ref(ch, self_ref);
                 } else if (ch.tag == "table-row") {
-                    std::vector<CellData> row;
+                    RowData rd;
+                    ResolvedStyle rs_row = ss.resolve(ch.attr("style-name"));
+                    rd.min_h_mm = rs_row.min_row_height_mm;
+                    size_t col_count = 0;
                     for (const auto& cell : ch.children) {
                         if (cell.is_text || cell.tag != "table-cell") continue;
                         CellData cd;
+                        cd.colspan = std::clamp(std::atoi(cell.attr("number-columns-spanned", "1").c_str()), 1, 16);
                         ResolvedStyle cs = ss.resolve(cell.attr("style-name"));
                         cd.bg = cs.bg_color;
-                        std::string combined;
+                        cd.pad = std::clamp(cs.padding_mm, 0.5, 4.0);
+                        cd.b_top = cs.border_top;
+                        cd.b_bot = cs.border_bottom;
+                        cd.b_left = cs.border_left;
+                        cd.b_right = cs.border_right;
+
                         for (const auto& p : cell.children) {
                             if (p.is_text) continue;
                             if (p.tag == "p" || p.tag == "h") {
                                 ResolvedStyle ps = ss.resolve(p.attr("style-name"), cs);
-                                if (ps.bold) cd.bold = true;
-                                std::string pt = trim_str(normalize_whitespace(collect_plain_text(p)));
-                                if (!pt.empty()) {
-                                    if (!combined.empty()) combined += " ";
-                                    combined += pt;
+                                CellPara cp;
+                                cp.align = ps.align;
+                                cp.margin_bottom = std::min(ps.margin_bottom_mm, 2.5);
+                                collect_runs_rec(p, ss, ps, metrics, cp.runs);
+                                cp.plain = runs_to_plain(cp.runs);
+                                if (cp.plain.empty()) {
+                                    cp.empty_h = std::max(2.0, ps.font_size_mm * 0.9);
+                                } else {
+                                    if (!cd.full_text.empty()) cd.full_text += " ";
+                                    cd.full_text += cp.plain;
                                 }
+                                cd.paras.push_back(std::move(cp));
                             }
                         }
-                        cd.text = combined;
-                        row.push_back(std::move(cd));
+                        col_count += size_t(cd.colspan);
+                        rd.cells.push_back(std::move(cd));
                     }
-                    if (!row.empty()) {
-                        if (row.size() > max_cols) max_cols = row.size();
-                        rows.push_back(std::move(row));
+                    if (!rd.cells.empty()) {
+                        if (col_count > max_cols) max_cols = col_count;
+                        rows.push_back(std::move(rd));
                     }
                 }
             }
         };
         collect_rows(tbl_node, collect_rows);
-        if (rows.empty() || max_cols == 0) return;
+        if (rows.empty() || max_cols == 0) return y;
 
-        double cfont = 3.2;
-        double cline_h = cfont * 1.42;
-        double pad_x = 1.6, pad_y = 1.4;
-
-        std::vector<double> col_nat(max_cols, 14.0);
-        for (const auto& r : rows) {
-            for (size_t c = 0; c < r.size(); ++c) {
-                const char* fid = r[c].bold ? "f_bold" : "f_body";
-                double w = metrics.measure_mm(fid, cfont, r[c].text) + 2.0 * pad_x + 2.0;
-                if (w > col_nat[c]) col_nat[c] = w;
-            }
-        }
-        std::vector<double> col_w(max_cols, content_w / double(max_cols));
-        double sum_nat = 0.0;
-        for (double w : col_nat) sum_nat += w;
-        if (sum_nat > 0.0) {
-            double min_c = std::min(16.0, content_w / double(max_cols));
+        // 2. Compute column widths (prefer explicit ODT widths, scale cleanly to box_w)
+        std::vector<double> col_w(max_cols, box_w / double(max_cols));
+        bool have_explicit = (explicit_col_w.size() >= max_cols);
+        double sum_exp = 0.0;
+        if (have_explicit) {
             for (size_t c = 0; c < max_cols; ++c) {
-                col_w[c] = std::max(min_c, content_w * (col_nat[c] / sum_nat));
+                if (explicit_col_w[c] <= 0.5) { have_explicit = false; break; }
+                sum_exp += explicit_col_w[c];
             }
-            double tot = 0.0;
-            for (double w : col_w) tot += w;
-            for (double& w : col_w) w *= (content_w / tot);
         }
-
-        auto wrap_cell = [&](const std::string& text, const char* fid, double max_w) {
-            std::vector<std::string> out;
-            std::istringstream iss(text);
-            std::string w, cur;
-            while (iss >> w) {
-                std::string cand = cur.empty() ? w : (cur + " " + w);
-                if (!cur.empty() && metrics.measure_mm(fid, cfont, cand) > max_w) {
-                    out.push_back(std::move(cur));
-                    cur = w;
-                } else {
-                    cur = std::move(cand);
+        if (have_explicit && sum_exp > 1.0) {
+            double sc = (sum_exp > box_w) ? (box_w / sum_exp) : 1.0;
+            for (size_t c = 0; c < max_cols; ++c) col_w[c] = explicit_col_w[c] * sc;
+        } else {
+            // Fallback proportional widths from content
+            std::vector<double> nat(max_cols, 14.0);
+            for (const auto& rd : rows) {
+                size_t ci = 0;
+                for (const auto& cd : rd.cells) {
+                    if (cd.colspan == 1 && ci < max_cols) {
+                        double w = metrics.measure_mm("f_body", 3.5, cd.full_text) + 2.0 * cd.pad + 2.0;
+                        if (w > nat[ci]) nat[ci] = w;
+                    }
+                    ci += size_t(cd.colspan);
                 }
             }
-            if (!cur.empty()) out.push_back(std::move(cur));
-            return out;
-        };
+            double tot = 0.0;
+            for (double w : nat) tot += w;
+            if (tot > 0.0) {
+                for (size_t c = 0; c < max_cols; ++c) col_w[c] = std::max(12.0, box_w * (nat[c] / tot));
+                double s2 = 0.0;
+                for (double w : col_w) s2 += w;
+                for (double& w : col_w) w *= (box_w / s2);
+            }
+        }
 
         SemanticNode tbl_sem;
         tbl_sem.id = gen_id();
         tbl_sem.type = "table";
 
         for (size_t ri = 0; ri < rows.size(); ++ri) {
-            const auto& r = rows[ri];
-            bool is_hdr = (ri == 0 && r[0].bold);
+            const auto& rd = rows[ri];
             SemanticNode tr;
             tr.id = gen_id();
             tr.type = "tr";
 
-            std::vector<std::vector<std::string>> wcells(r.size());
-            size_t max_lines = 1;
-            for (size_t c = 0; c < r.size(); ++c) {
-                const char* fid = (r[c].bold || is_hdr) ? "f_bold" : "f_body";
-                wcells[c] = wrap_cell(r[c].text, fid, std::max(8.0, col_w[c] - 2.0 * pad_x));
-                if (wcells[c].size() > max_lines) max_lines = wcells[c].size();
+            // Pre-wrap every cell to determine exact row height
+            struct PreCell {
+                double x = 0.0, w = 0.0;
+                std::vector<std::vector<WrappedLine>> para_lines;
+                double content_h = 0.0;
+            };
+            std::vector<PreCell> pre(rd.cells.size());
+            double max_row_h = rd.min_h_mm;
+            double cx = box_x;
+            size_t ci = 0;
+            for (size_t idx = 0; idx < rd.cells.size(); ++idx) {
+                const auto& cd = rd.cells[idx];
+                double cw = 0.0;
+                for (int sp = 0; sp < cd.colspan && (ci + size_t(sp)) < max_cols; ++sp) {
+                    cw += col_w[ci + size_t(sp)];
+                }
+                if (cw <= 0.0) cw = 20.0;
+                pre[idx].x = cx;
+                pre[idx].w = cw;
+                double inner_w = std::max(8.0, cw - 2.0 * cd.pad);
+                double ch_mm = 0.0;
+                for (size_t pi = 0; pi < cd.paras.size(); ++pi) {
+                    const auto& cp = cd.paras[pi];
+                    if (cp.plain.empty()) {
+                        pre[idx].para_lines.emplace_back();
+                        if (cd.paras.size() > 1) ch_mm += cp.empty_h;
+                    } else {
+                        auto wls = wrap_runs(cp.runs, metrics, inner_w);
+                        for (const auto& wl : wls) ch_mm += wl.line_h;
+                        if (pi + 1 < cd.paras.size()) ch_mm += cp.margin_bottom;
+                        pre[idx].para_lines.push_back(std::move(wls));
+                    }
+                }
+                pre[idx].content_h = ch_mm;
+                double total_h = ch_mm + 2.0 * cd.pad;
+                if (total_h > max_row_h) max_row_h = total_h;
+                cx += cw;
+                ci += size_t(cd.colspan);
             }
+            if (max_row_h < 2.0) max_row_h = 3.5;
 
-            double row_h = double(max_lines) * cline_h + 2.0 * pad_y;
-            ensure_space(row_h);
-            double row_y = cur_y;
-            double cx = ss.margin_l_mm;
+            if (allow_paginate) {
+                cur_y = y;
+                ensure_space(max_row_h);
+                y = cur_y;
+            }
+            double row_y = y;
 
-            for (size_t c = 0; c < r.size(); ++c) {
+            for (size_t idx = 0; idx < rd.cells.size(); ++idx) {
+                const auto& cd = rd.cells[idx];
+                const auto& pc = pre[idx];
                 auto& pg = doc.pages.back();
-                if (r[c].bg) {
+
+                // Background fill ONLY if explicitly specified by ODT
+                if (cd.bg) {
                     pg.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "bg", "", {}, {}});
-                    pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {(*r[c].bg)[0], (*r[c].bg)[1], (*r[c].bg)[2], 1.0}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {(*cd.bg)[0], (*cd.bg)[1], (*cd.bg)[2], 1.0}, {}});
                     pg.ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
-                    pg.ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "", {cx, row_y, col_w[c], row_h}, {}});
-                    pg.ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
-                } else if (is_hdr) {
-                    pg.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "bg", "", {}, {}});
-                    pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.93, 0.94, 0.96, 1.0}, {}});
-                    pg.ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
-                    pg.ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "", {cx, row_y, col_w[c], row_h}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "", {pc.x, row_y, pc.w, max_row_h}, {}});
                     pg.ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
                 }
+
+                // Borders ONLY if explicitly visible in ODT
+                auto draw_edge = [&](const BorderEdge& b, double x1, double y1, double x2, double y2) {
+                    if (!b.visible) return;
+                    pg.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "rule", "", {}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::Stroke, 0, "", "", {b.color[0], b.color[1], b.color[2], 1.0}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::LineWidth, 0, "", "", {b.width_mm}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::MoveTo, 0, "", "", {x1, y1}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::LineTo, 0, "", "", {x2, y2}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::DoStroke, 0, "", "", {}, {}});
+                };
+                draw_edge(cd.b_top, pc.x, row_y, pc.x + pc.w, row_y);
+                draw_edge(cd.b_bot, pc.x, row_y + max_row_h, pc.x + pc.w, row_y + max_row_h);
+                draw_edge(cd.b_left, pc.x, row_y, pc.x, row_y + max_row_h);
+                draw_edge(cd.b_right, pc.x + pc.w, row_y, pc.x + pc.w, row_y + max_row_h);
 
                 std::string cid = gen_id();
                 SemanticNode cell_sem;
                 cell_sem.id = cid;
-                cell_sem.type = is_hdr ? "th" : "td";
-                cell_sem.text = r[c].text;
+                cell_sem.type = (ri == 0 && cd.bg) ? "th" : "td";
+                cell_sem.text = cd.full_text;
                 tr.children.push_back(std::move(cell_sem));
 
-                const char* fid = (r[c].bold || is_hdr) ? "f_bold" : "f_body";
-                double ty = row_y + pad_y + cfont;
-                double max_cw = std::max(8.0, col_w[c] - 2.0 * pad_x);
-                for (const auto& ln : wcells[c]) {
-                    double w = metrics.measure_mm(fid, cfont, ln);
-                    double fsz = (w > max_cw && w > 0.0)
-                                     ? std::max(kMinVisibleFontMm + 0.3, cfont * (max_cw / w))
-                                     : cfont;
-                    pg.ops.push_back(FpgOp{FpgOpKind::Node, 0, cid, "", {}, {}});
-                    pg.ops.push_back(FpgOp{FpgOpKind::Font, 0, fid, "", {fsz}, {}});
-                    pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.10, 0.11, 0.14, 1.0}, {}});
-                    pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", ln, {cx + pad_x, ty}, {}});
-                    ty += cline_h;
+                // Draw each paragraph inside the cell using its real runs & alignment
+                double ty = row_y + cd.pad;
+                double inner_w = std::max(8.0, pc.w - 2.0 * cd.pad);
+                for (size_t pi = 0; pi < cd.paras.size(); ++pi) {
+                    const auto& cp = cd.paras[pi];
+                    if (cp.plain.empty()) {
+                        if (cd.paras.size() > 1) ty += cp.empty_h;
+                        continue;
+                    }
+                    // If dark background and default dark text, auto-contrast white
+                    auto wls = pc.para_lines[pi];
+                    if (cd.bg && ((*cd.bg)[0] + (*cd.bg)[1] + (*cd.bg)[2]) < 0.75) {
+                        for (auto& wl : wls) {
+                            for (auto& tk : wl.toks) {
+                                if (tk.col[0] + tk.col[1] + tk.col[2] < 0.6) tk.col = {1.0, 1.0, 1.0};
+                            }
+                        }
+                    }
+                    ty = draw_wrapped_lines(cid, wls, pc.x + cd.pad, ty, inner_w, cp.align, false);
+                    if (pi + 1 < cd.paras.size()) ty += cp.margin_bottom;
                 }
-                doc.index.nodes[cid].push_back(NodeSpan{cur_page, cx, row_y, col_w[c], row_h});
-                cx += col_w[c];
+                doc.index.nodes[cid].push_back(NodeSpan{cur_page, pc.x, row_y, pc.w, max_row_h});
             }
 
-            // Subtle row divider
-            auto& pg = doc.pages.back();
-            pg.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "rule", "", {}, {}});
-            pg.ops.push_back(FpgOp{FpgOpKind::Stroke, 0, "", "", {0.85, 0.87, 0.90, 1.0}, {}});
-            pg.ops.push_back(FpgOp{FpgOpKind::LineWidth, 0, "", "", {0.2}, {}});
-            pg.ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
-            pg.ops.push_back(FpgOp{FpgOpKind::MoveTo, 0, "", "", {ss.margin_l_mm, row_y + row_h}, {}});
-            pg.ops.push_back(FpgOp{FpgOpKind::LineTo, 0, "", "", {ss.margin_l_mm + content_w, row_y + row_h}, {}});
-            pg.ops.push_back(FpgOp{FpgOpKind::DoStroke, 0, "", "", {}, {}});
-
-            cur_y += row_h;
+            y += max_row_h;
             tbl_sem.children.push_back(std::move(tr));
         }
         doc.semantic.children.push_back(std::move(tbl_sem));
-        cur_y += 3.0;
+        return y + (allow_paginate ? 2.5 : 1.0);
     }
 
-    void process_frame(const XmlNode& frame) {
+    void process_inline_frame(const XmlNode& frame) {
         double fw = parse_length_mm(frame.attr("width")).value_or(0.0);
         double fh = parse_length_mm(frame.attr("height")).value_or(0.0);
         std::string alt = frame.attr("name");
@@ -966,7 +1444,7 @@ struct OdtLayout {
             if (ch.is_text) continue;
             if (ch.tag == "image") {
                 std::string href = ch.attr("href");
-                if (!href.empty()) draw_image_node(href, fw, fh, alt);
+                if (!href.empty()) cur_y = draw_image_in_box(href, fw, fh, alt, ss.margin_l_mm, cur_y, content_w, true);
             } else if (ch.tag == "text-box") {
                 process_block_children(ch, 0);
             }
@@ -977,43 +1455,7 @@ struct OdtLayout {
         for (const auto& ch : container.children) {
             if (ch.is_text) continue;
             if (ch.tag == "h" || ch.tag == "p") {
-                ResolvedStyle rs = ss.resolve(ch.attr("style-name"));
-                if (rs.break_before_page && !doc.pages.empty() && cur_y > ss.margin_t_mm + 5.0) {
-                    new_page();
-                }
-                // Draw any inline/anchored images inside this paragraph first
-                for (const auto& sub : ch.children) {
-                    if (!sub.is_text && sub.tag == "frame") process_frame(sub);
-                }
-                if (ch.tag == "h") {
-                    int lvl = std::clamp(std::atoi(ch.attr("outline-level", "1").c_str()), 1, 6);
-                    static constexpr double kHSizes[6] = {6.6, 5.2, 4.5, 4.1, 3.8, 3.6};
-                    if (!ss.styles.count(ch.attr("style-name")) || !ss.styles.at(ch.attr("style-name")).font_size_mm) {
-                        rs.font_size_mm = kHSizes[lvl - 1];
-                    }
-                    rs.bold = true;
-                }
-                std::vector<InlineRun> runs;
-                collect_runs_rec(ch, ss, rs, runs);
-                std::string plain = runs_to_plain(runs);
-                if (plain.empty()) {
-                    cur_y += 2.2;
-                    continue;
-                }
-                std::string nid = gen_id();
-                SemanticNode sn;
-                sn.id = nid;
-                if (ch.tag == "h") {
-                    int lvl = std::clamp(std::atoi(ch.attr("outline-level", "1").c_str()), 1, 6);
-                    sn.type = "h" + std::to_string(lvl);
-                } else {
-                    sn.type = (list_depth > 0) ? "item" : "p";
-                }
-                sn.text = plain;
-                doc.semantic.children.push_back(std::move(sn));
-                double indent = (list_depth > 0) ? (5.5 * double(list_depth)) : 0.0;
-                double after = (ch.tag == "h") ? 2.6 : ((list_depth > 0) ? 1.3 : 2.2);
-                draw_runs(nid, runs, indent, rs.align, after, list_depth > 0);
+                cur_y = draw_para_in_box(ch, ss.margin_l_mm, cur_y, content_w, list_depth, true);
             } else if (ch.tag == "list") {
                 for (const auto& li : ch.children) {
                     if (!li.is_text && (li.tag == "list-item" || li.tag == "list-header")) {
@@ -1022,10 +1464,11 @@ struct OdtLayout {
                 }
                 if (list_depth == 0) cur_y += 1.5;
             } else if (ch.tag == "table") {
-                draw_table(ch);
+                cur_y = draw_table_in_box(ch, ss.margin_l_mm, cur_y, content_w, true);
             } else if (ch.tag == "frame") {
-                process_frame(ch);
-            } else if (ch.tag == "section") {
+                if (ch.attr("anchor-type") == "page") continue;  // handled per-page in new_page()
+                process_inline_frame(ch);
+            } else if (ch.tag == "section" || ch.tag == "table-of-content" || ch.tag == "index-body") {
                 process_block_children(ch, list_depth);
             }
         }
@@ -1093,10 +1536,12 @@ Result<Document> import_odt_bytes(const uint8_t* data, size_t len, const OdtOpti
     std::string body_asset = doc.add_asset("ttf", load_sys_font("/usr/share/fonts/truetype/lato/Lato-Regular.ttf"));
     std::string bold_asset = doc.add_asset("ttf", load_sys_font("/usr/share/fonts/truetype/lato/Lato-Bold.ttf"));
     std::string ital_asset = doc.add_asset("ttf", load_sys_font("/usr/share/fonts/truetype/lato/Lato-Italic.ttf"));
+    std::string bi_asset   = doc.add_asset("ttf", load_sys_font("/usr/share/fonts/truetype/lato/Lato-BoldItalic.ttf"));
     std::string mono_asset = doc.add_asset("ttf", load_sys_font("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"));
     doc.manifest.fonts["f_body"] = FontDescriptor{body_asset, "Lato", "normal", 400};
     doc.manifest.fonts["f_bold"] = FontDescriptor{bold_asset, "Lato", "normal", 700};
     doc.manifest.fonts["f_italic"] = FontDescriptor{ital_asset, "Lato", "italic", 400};
+    doc.manifest.fonts["f_bold_italic"] = FontDescriptor{bi_asset, "Lato", "italic", 700};
     doc.manifest.fonts["f_mono"] = FontDescriptor{mono_asset, "DejaVu Sans Mono", "normal", 400};
 
     doc.semantic.id = "root";
@@ -1104,38 +1549,82 @@ Result<Document> import_odt_bytes(const uint8_t* data, size_t len, const OdtOpti
 
     OdtLayout layout(doc, ss, odt_zip);
 
-    // Extract branded header logo and footer text from styles.xml master-styles
-    if (styles_xml) {
-        if (const auto* ms = styles_xml->find_first("master-styles")) {
-            const XmlNode* hdr = ms->find_first("header-first");
-            if (!hdr) hdr = ms->find_first("header");
-            if (hdr) {
-                if (const auto* fr = hdr->find_first("frame")) {
-                    if (const auto* im = fr->find_first("image")) {
-                        std::string href = im->attr("href");
-                        std::string ap = layout.embed_odt_image(href);
-                        if (!ap.empty()) {
-                            double lw = parse_length_mm(fr->attr("width")).value_or(28.0);
-                            double lh = parse_length_mm(fr->attr("height")).value_or(10.0);
-                            layout.header_logo = HeaderLogo{ap, std::min(lw, 55.0), std::min(lh, 22.0)};
-                        }
-                    }
+    // Extract first-page vs regular headers and footers from styles.xml master-styles
+    auto extract_logo = [&](const XmlNode* hdr) -> std::optional<HeaderLogo> {
+        if (!hdr) return std::nullopt;
+        if (const auto* fr = hdr->find_first("frame")) {
+            if (const auto* im = fr->find_first("image")) {
+                std::string ap = layout.embed_odt_image(im->attr("href"));
+                if (!ap.empty()) {
+                    double lw = parse_length_mm(fr->attr("width")).value_or(28.0);
+                    double lh = parse_length_mm(fr->attr("height")).value_or(10.0);
+                    return HeaderLogo{ap, std::min(lw, 55.0), std::min(lh, 22.0)};
                 }
             }
-            if (const auto* ftr = ms->find_first("footer")) {
-                std::string ft = trim_str(normalize_whitespace(collect_plain_text(*ftr)));
-                // Strip trailing "Page" label since we draw "Page N" on the right
-                if (ft.size() >= 4 && ft.substr(ft.size() - 4) == "Page") {
-                    ft = trim_str(ft.substr(0, ft.size() - 4));
+        }
+        return std::nullopt;
+    };
+    auto extract_footer = [&](const XmlNode* ftr) -> PageFooterSpec {
+        PageFooterSpec spec;
+        if (!ftr) return spec;
+        spec.present = true;
+        spec.has_page_number = (ftr->find_first("page-number") != nullptr);
+        std::string ft = trim_str(normalize_whitespace(collect_plain_text(*ftr)));
+        if (ft.size() >= 4 && ft.substr(ft.size() - 4) == "Page") {
+            ft = trim_str(ft.substr(0, ft.size() - 4));
+        }
+        spec.left_text = layout.metrics.sanitize_for_font("f_body", ft);
+        return spec;
+    };
+
+    if (styles_xml) {
+        if (const auto* ms = styles_xml->find_first("master-styles")) {
+            if (const auto* mp = ms->find_first("master-page")) {
+                if (const auto* hf = mp->find_direct("header-first")) {
+                    layout.has_header_first = true;
+                    layout.first_header_logo = extract_logo(hf);
                 }
-                layout.footer_left = ft;
+                layout.reg_header_logo = extract_logo(mp->find_direct("header"));
+                layout.first_footer = extract_footer(mp->find_direct("footer-first"));
+                layout.reg_footer = extract_footer(mp->find_direct("footer"));
+            }
+        }
+    }
+
+    // Pre-collect page-anchored frames from <office:text>
+    int max_anchored_page = 1;
+    const XmlNode* body = content_xml.value().find_first("text");
+    if (body) {
+        for (const auto& ch : body->children) {
+            if (!ch.is_text && ch.tag == "frame" && ch.attr("anchor-type") == "page") {
+                PageFrameSpec pf;
+                pf.node = &ch;
+                pf.anchor_page = std::max(1, std::atoi(ch.attr("anchor-page-number", "1").c_str()));
+                pf.x_mm = parse_length_mm(ch.attr("x")).value_or(ss.margin_l_mm);
+                pf.y_mm = parse_length_mm(ch.attr("y")).value_or(ss.margin_t_mm);
+                pf.w_mm = parse_length_mm(ch.attr("width")).value_or(layout.content_w);
+                pf.min_h_mm = parse_length_mm(ch.attr("height")).value_or(0.0);
+                if (const auto* tb = ch.find_direct("text-box")) {
+                    if (auto mh = parse_length_mm(tb->attr("min-height"))) {
+                        pf.min_h_mm = std::max(pf.min_h_mm, *mh);
+                    }
+                }
+                ResolvedStyle fst = ss.resolve(ch.attr("style-name"));
+                // Full-width page frames (>= 65% of content width) cannot have text beside them even if
+                // parent style specifies wrap="parallel".
+                pf.wrap_none = (fst.wrap == "none" || fst.wrap.empty() || pf.w_mm >= layout.content_w * 0.65);
+                if (pf.anchor_page > max_anchored_page) max_anchored_page = pf.anchor_page;
+                layout.page_frames[pf.anchor_page].push_back(pf);
             }
         }
     }
 
     layout.new_page();
-    if (const auto* body = content_xml.value().find_first("text")) {
+    if (body) {
         layout.process_block_children(*body, 0);
+    }
+    while (layout.cur_page < max_anchored_page) {
+        layout.new_page();
     }
 
     return Result<Document>::success(std::move(doc));
