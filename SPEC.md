@@ -1,10 +1,11 @@
-# The Folio Document Standard (`.folio`) — v1.0 Draft Specification
+# The Folio Document Standard (`.folio`) — v1.0-rc1 Specification
 
-**Status:** Draft 1.0  
+**Status:** Release Candidate 1 (`1.0-rc1`)  
+**Specification License:** Community Specification License 1.0 (see [`SPEC-LICENSE.md`](./SPEC-LICENSE.md))  
 **Media Type:** `application/vnd.folio+zip`  
-**File Extension:** `.folio`  
+**File Extension:** `.folio` (encrypted envelope: `.folio.enc`)  
 **Conformance Keywords:** `MUST`, `MUST NOT`, `SHOULD`, `SHOULD NOT`, `MAY`, and `FORBIDDEN` are interpreted as in RFC 2119.  
-**Normative Dependencies:** ISO/IEC 21320-1 (DCF), RFC 1951 (DEFLATE), ISO/IEC 21778 / RFC 8259 (JSON), RFC 8785 (JCS), ISO/IEC 10646 (UTF-8), ISO/IEC 14496-22 (OpenType), ISO/IEC 15948 (PNG), ISO/IEC 10918-1 (JPEG), IEC 61966-2-1 (sRGB), ISO 15076-1 (ICC), ISO 15836 (Dublin Core), ISO/IEC 10118-3 (SHA-256), RFC 8032 (Ed25519).
+**Normative Dependencies:** ISO/IEC 21320-1 (DCF), RFC 1951 (DEFLATE), ISO/IEC 21778 / RFC 8259 (JSON), RFC 8785 (JCS), RFC 4648 (Base64), ISO/IEC 10646 (UTF-8), ISO/IEC 14496-22 (OpenType), ISO/IEC 15948 (PNG), ISO/IEC 10918-1 (JPEG), IEC 61966-2-1 (sRGB), ISO 15076-1 (ICC), ISO 15836 (Dublin Core), ISO/IEC 10118-3 (SHA-256), RFC 8032 (Ed25519), RFC 9106 (Argon2id).
 
 ---
 
@@ -25,7 +26,7 @@ A `.folio` file MUST be a valid ZIP archive conforming to **ISO/IEC 21320-1 (Doc
 - **Entry #1 (`mimetype`):**
   - MUST be the first entry in the archive.
   - MUST be stored uncompressed (`STORE`, method `0`) with no extra fields.
-  - MUST contain the exact 26 ASCII bytes: `application/vnd.folio+zip` (no trailing newline).
+  - MUST contain the exact 25 ASCII bytes: `application/vnd.folio+zip` (no trailing newline).
 - **Paths & Structure:**
   - All entry names MUST be valid UTF-8, relative, normalized, and use forward slashes (`/`).
   - Entry names MUST NOT start with `/`, contain `..` segments, contain backslashes, or collide/duplicate.
@@ -81,7 +82,7 @@ document.folio
 
 ## 4. `manifest.json`
 
-MUST be UTF-8 JSON serialized according to RFC 8785 (JSON Canonicalization Scheme, JCS).
+MUST be UTF-8 JSON serialized according to RFC 8785 (JSON Canonicalization Scheme, JCS). Writers MUST also serialize `semantic.json`, `index.json`, `forms.json`, `integrity.json`, and `signatures/*.sig.json` using RFC 8785 JCS so archives are byte-reproducible.
 
 ```json
 {
@@ -125,7 +126,7 @@ MUST be UTF-8 JSON serialized according to RFC 8785 (JSON Canonicalization Schem
   - `"srgb"` (IEC 61966-2-1, D65) and `"display-p3"` (D65) are defined mathematically by the interpreter—no ICC file is required.
   - `"cmyk"` MUST include `"icc_profile"` pointing to an embedded `.icc` asset in `assets/sha256/`.
 - `fonts`: Map of short font IDs (`[a-zA-Z0-9_-]+`) to embedded asset descriptors.
-- `pages`: Non-empty ordered array of explicit page descriptors (`path`, `width`, `height` in `mm`; optional `bleed`, `trim` in `mm`, optional numeric `scale` denominator e.g. `50` for `1:50` architectural/CAD drawings). Named paper sizes (e.g. `"A4"`) are FORBIDDEN.
+- `pages`: Non-empty ordered array of explicit page descriptors (`path`, `width`, `height` in `mm`; optional `bleed` as a non-negative number in `mm`, optional `trim` as `[x, y, width, height]` in `mm`, optional numeric `scale` denominator e.g. `50` for `1:50` architectural/CAD drawings). Named paper sizes (e.g. `"A4"`) are FORBIDDEN.
 
 ### Optional Metadata (ISO 15836 / Dublin Core Alignment & Lifecycle)
 `manifest.json` aligns directly with Dublin Core (`id` → `identifier`, `title` → `title`, `authors` → `creator`, `lang` → `language`, `created` → `date`) and MAY also include:
@@ -206,7 +207,10 @@ Every drawing operation (`do_fill`, `do_stroke`, `text`, `glyphs`, `img`) MUST o
 ### 7.2 Graphics State & Transform
 - `save` — Push current graphics state (transform matrix, clip path, colors, line style, font, alpha). Max stack depth: 64.
 - `restore` — Pop graphics state. Stack MUST be balanced at end of page.
-- `mtx <a> <b> <c> <d> <e> <f>` — Post-multiply current 2D affine transform matrix.
+- `mtx <a> <b> <c> <d> <e> <f>` — Post-multiply the current 2D affine transform matrix `M_cur` by `M_arg` (`M_new = M_cur · M_arg`), where a point `(x, y)` transforms as:
+  - `x' = a·x + c·y + e`
+  - `y' = b·x + d·y + f`
+  - The effective vertical scale factor used for legibility checks is `hypot(c, d)`.
 - `alpha <a:0..1>` — Set global opacity multiplier.
 
 ### 7.3 Color, Compositing & Stroke Style
@@ -214,8 +218,8 @@ Every drawing operation (`do_fill`, `do_stroke`, `text`, `glyphs`, `img`) MUST o
 - **Compositing Model:** All overlapping fills, strokes, glyphs, and images MUST be composited using **premultiplied sRGB Porter-Duff `source-over`** blending so renderers match pixel-for-pixel.
 - `fill <r> <g> <b> <a>` — Set sRGB fill color (`0.0` to `1.0`).
 - `stroke <r> <g> <b> <a>` — Set sRGB stroke color (`0.0` to `1.0`).
-- `cmyk_fill <c> <m> <y> <k> <a>` — Set ICC-managed CMYK fill color (`0.0` to `1.0`).
-- `cmyk_stroke <c> <m> <y> <k> <a>` — Set ICC-managed CMYK stroke color (`0.0` to `1.0`).
+- `cmyk_fill <c> <m> <y> <k> <a>` — Set ICC-managed CMYK fill color (`0.0` to `1.0`). When `manifest.color_space` is `"cmyk"`, print renderers MUST convert via the embedded `.icc` profile; lightweight screen previewers without a CMS MAY fall back to `r=(1-c)(1-k)`, `g=(1-m)(1-k)`, `b=(1-y)(1-k)`.
+- `cmyk_stroke <c> <m> <y> <k> <a>` — Set ICC-managed CMYK stroke color (`0.0` to `1.0`), using the same ICC/fallback rules as `cmyk_fill`.
 - `lw <width>` — Set stroke line width in `mm` (default `0.35`).
 - `cap <butt|round|square>` — Set line cap (default `butt`).
 - `join <miter|round|bevel>` — Set line join (default `miter`).
@@ -236,7 +240,7 @@ Every drawing operation (`do_fill`, `do_stroke`, `text`, `glyphs`, `img`) MUST o
 ### 7.5 Typography
 - `font <font_id> <size_mm>` — Select font from `manifest.json` at `size_mm` millimeters (em-height).
 - `text <x> <y> "<utf8>"` — Render left-to-right horizontal UTF-8 text at baseline origin `(x, y)` using standard font horizontal advances.
-- `glyphs <x> <y> <gid:dx[,dy],...> "<utf8>"` — Render pre-shaped OpenType glyph IDs with explicit advance deltas (`dx`, optional `dy` in `mm` for vertical scripts) starting at `(x, y)`. Required for complex shaping (Arabic, Devanagari, vertical CJK, ligatures). The trailing `"<utf8>"` string MUST be the exact Unicode text represented by those glyphs.
+- `glyphs <x> <y> <gid:dx[,dy];...> "<utf8>"` — Render pre-shaped OpenType glyph IDs with semicolon-separated (`;`) entries of `<gid>:<dx>` or `<gid>:<dx>,<dy>` (where `dx` and optional `dy` are cumulative pen advance deltas in `mm` applied after drawing each glyph; `+dy` moves downward in page coordinates), starting at `(x, y)`. Required for complex shaping (Arabic, Devanagari, vertical CJK, ligatures). The trailing `"<utf8>"` string MUST be the exact Unicode text represented by those glyphs.
 
 ### 7.6 Raster Images
 - `img <asset_path> <x> <y> <w> <h>` — Draw embedded PNG or JPEG asset into rectangle `(x, y, w, h)`.
@@ -249,7 +253,7 @@ To prevent attacks where a malicious document presents one value visually (to a 
 
 1. **Text Parity (Mandatory for `origin: "native"` and `"generated"`):**
    - Text strings SHOULD be encoded in **Unicode NFC**.
-   - For every `#node <id>` with a `text` property in `semantic.json`, concatenating the UTF-8 strings from all `text` and `glyphs` commands bound to `#node <id>` across all pages—after normalizing both sides to **Unicode NFC** and collapsing whitespace runs to single ASCII spaces—MUST equal the normalized `text` of that node in `semantic.json`.
+   - For every `#node <id>` with a `text` property in `semantic.json`, concatenating the UTF-8 strings from all `text` and `glyphs` commands bound to `#node <id>` across all pages in page and stream order—inserting a single ASCII space (`0x20`) between consecutive commands whose baseline `y` differs by more than `0.5 mm` when neither boundary already has a space, then normalizing both sides to **Unicode NFC**, collapsing runs of ASCII whitespace (`0x20`, `\t`, `\r`, `\n`) to single ASCII spaces, and trimming leading/trailing whitespace—MUST equal the normalized `text` of that node in `semantic.json`.
 2. **Visibility & Legibility Rule (Mandatory):**
    - Every `text` or `glyphs` command bound to a `#node` MUST be visibly legible:
      - Effective opacity (`alpha * fill.a`) MUST be `>= 0.05`.
@@ -281,13 +285,63 @@ All binary assets live under `assets/sha256/<64-lowercase-hex-sha256>.<ext>`.
 ## 10. Forms & Overlays (Optional, Separated)
 
 ### 10.1 `forms.json` (Declarative, Zero Scripting)
-Interactive fields are declared in `forms.json`, bound to page coordinates:
-- Allowed field types: `text`, `number`, `date`, `checkbox`, `choice`, `signature_box`.
-- Validation rules: `required`, `min`, `max`, `max_length`, `pattern` (RE2-safe linear-time regex), `options`.
-- Calculated fields MAY use a tiny, pure, non-Turing-complete expression grammar (`+`, `-`, `*`, `/`, `SUM(...)`, `ROUND(x, n)`, `IF(cond, a, b)`). No loops, no variables, no DOM, no network.
+Interactive fields are declared in `forms.json` (canonical JSON, RFC 8785), bound to 1-indexed page coordinates:
+
+```json
+{
+  "fields": [
+    {
+      "bbox": [25.0, 120.0, 40.0, 8.0],
+      "id": "qty",
+      "min": 1,
+      "page": 1,
+      "required": true,
+      "type": "number"
+    },
+    {
+      "bbox": [70.0, 120.0, 40.0, 8.0],
+      "formula": "ROUND(qty * 49.5, 2)",
+      "id": "total",
+      "page": 1,
+      "type": "number"
+    }
+  ],
+  "folio": "1.0"
+}
+```
+
+- **Field properties:** `id` (unique non-empty string, required), `type` (required: `text`, `number`, `date` in `YYYY-MM-DD`, `checkbox`, `choice`, or `signature_box`), `page` (1-indexed integer), `bbox` (`[x, y, width, height]` in `mm`).
+- **Validation rules (optional):** `required` (boolean), `min` / `max` (number), `max_length` (integer), `pattern` (RE2-safe linear-time regex), `options` (array of allowed strings for `choice`).
+- **Calculated fields (`formula`, optional):** Pure, non-Turing-complete expression grammar (maximum nesting depth `32`, IEEE-754 double arithmetic):
+  - Operators (lowest to highest precedence): comparisons (`<=`, `>=`, `==`, `!=`, `<`, `>`, returning `1.0` for true and `0.0` for false), additive (`+`, `-`), multiplicative (`*`, `/`), unary `-`, parentheses `(...)`.
+  - Pure built-in functions: `SUM(a, ...)`, `MIN(a, ...)`, `MAX(a, ...)`, `ROUND(x, n)`, `IF(cond, a, b)` (truthy when `|cond| > 1e-12`).
+  - Field references: bare identifiers (`[a-zA-Z_][a-zA-Z0-9_]*`) resolving to numeric values of other fields. No loops, no mutable variables, no DOM, no network.
 
 ### 10.2 `overlays/*.json` (Layered Markups, Permanence & Destructive Redaction)
-Highlights, comments, ink notes, and review markups live in separate JSON files under `overlays/` (optionally carrying `"author"`, `"created"`, `"layer"`, and `"locked"` metadata). Folio defines three distinct permanence levels:
+Highlights, comments, ink notes, and review markups live in separate JSON files under `overlays/<id>.json`:
+
+```json
+{
+  "author": "Jane Doe",
+  "created": "2026-12-28T11:30:00Z",
+  "folio": "1.0",
+  "id": "review-1",
+  "items": [
+    {
+      "bbox": [25.0, 42.0, 80.0, 5.5],
+      "color": [1.0, 0.92, 0.23, 0.45],
+      "page": 1,
+      "text": "Verify clause 4.2",
+      "type": "highlight"
+    }
+  ],
+  "layer": "review",
+  "locked": false
+}
+```
+
+- Allowed `items[].type` values: `highlight`, `note`, `rect` (using `bbox: [x, y, w, h]` in `mm`), and `ink` (using `points: [[x, y], ...]` in `mm` and optional `lw` in `mm`). `color` is an sRGB `[r, g, b, a]` array (`0.0..1.0`).
+- Folio defines three distinct permanence levels:
 1. **Live Editable Overlay (`"locked": false` or omitted):** Stored in `overlays/<id>.json`; freely editable and toggleable in viewers.
 2. **Soft-Locked Overlay (`"locked": true`):** Stored in `overlays/<id>.json` with a UI drag-lock hint preventing accidental edits; still toggleable and recoverable.
 3. **Destructive Flatten (Unrecoverable):** Permanently burns visual marks into `pages/*.fpg` (or rasterizes them into page image assets) and removes the overlay file.
@@ -337,15 +391,29 @@ A signature signs the exact raw bytes of `integrity.json` (never an ambiguous by
   "timestamp_token": "<optional-base64-rfc3161-tst>"
 }
 ```
+- **Encoding & Verification:** All Base64 fields (`public_key`, `signature`, `cert_chain[]`, `timestamp_token`, `revocation_data`) MUST use standard RFC 4648 Base64 with `=` padding and no embedded whitespace or line breaks. Verifiers MUST check both that `integrity_sha256` equals the lowercase hex SHA-256 of `integrity.json` AND that `signature` verifies over the exact raw bytes of `integrity.json`.
 - Algorithm-agile: `"ed25519"` is mandatory in v1.0; post-quantum algorithms (e.g., `"ml-dsa-65"`) MAY be added via `"alg"`.
 - Optional legal identity & LTV (Long-Term Validation) fields: `"cert_chain"` (array of base64 DER X.509 certificates binding `public_key` to a CA/PKI identity), `"timestamp_token"` (base64 RFC 3161 Time-Stamp Token over `integrity_sha256`), and `"revocation_data"` (embedded OCSP response or CRL snapshot for offline verification decades later). Minimal viewers MAY ignore these and verify the raw signature; enterprise verifiers validate the chain, timestamp, and revocation snapshot.
 - Optional `"scope"`: defaults to `"document"` (whole-archive `integrity.json`). Signers MAY declare `{"pages": [1, 2]}` to indicate page-specific sign-off; however, because `integrity.json` covers the whole archive, extracting or deleting pages from any signed `.folio` breaks the signature—to preserve signatures across multi-document packets, bundle signed `.folio` files intact inside `attachments/` (Binder mode).
 - Changing **any single byte** of any hashed file (including `overlays/*` and `attachments/*`) invalidates both `integrity.json` and all signatures—making incremental-update shadow attacks and post-signing overlay spoofing impossible.
 
-### 11.3 Optional Confidentiality Wrapper (`.folio.enc` or Sealed Outer Envelope)
-Folio rejects honor-system DRM flags (such as "disable printing" or "disable copying"). When confidentiality is required, the entire `.folio` archive is wrapped in a single authenticated encryption envelope:
-- **KDF:** Argon2id (passphrase) or X25519/ML-KEM (recipient public key).
-- **Cipher:** AES-256-GCM or ChaCha20-Poly1305.
+### 11.3 Optional Confidentiality Wrapper (`.folio.enc` Binary Envelope v1)
+Folio rejects honor-system DRM flags (such as "disable printing" or "disable copying"). When confidentiality is required, the entire `.folio` archive is wrapped in a single authenticated encryption envelope (`.folio.enc`):
+
+| Offset | Size | Field | Description |
+|---|---:|---|---|
+| `0` | `8` | `magic` | Exact ASCII bytes `"FOLIOENC"` |
+| `8` | `1` | `version` | Envelope format version (`0x01` for passphrase-based v1) |
+| `9` | `4` | `argon2_kib` | Little-endian `uint32` Argon2id memory cost in KiB (readers MUST enforce safe bounds `8..1048576`, writers SHOULD use `>= 65536`) |
+| `13` | `4` | `argon2_passes` | Little-endian `uint32` Argon2id iteration count (readers MUST enforce safe bounds `1..100`, writers SHOULD use `>= 3`) |
+| `17` | `16` | `salt` | Random 128-bit Argon2id salt |
+| `33` | `24` | `nonce` | Random 192-bit XChaCha20-Poly1305 nonce |
+| `57` | `16` | `mac` | Poly1305 128-bit authentication tag |
+| `73` | `N` | `ciphertext` | XChaCha20-encrypted `.folio` ZIP bytes |
+
+- **Key Derivation (v1):** **Argon2id** (RFC 9106) with `parallelism = 1`, `tag_len = 32` bytes, `memory = argon2_kib` KiB, `passes = argon2_passes`, using the UTF-8 passphrase and `salt`.
+- **Authenticated Encryption (v1):** **XChaCha20-Poly1305** using the 32-byte derived key, 24-byte `nonce`, and the exact **57-byte header (`bytes[0..56]`) as Associated Data (AAD)**. Readers MUST reject the envelope if authentication fails.
+- **Public-Key Envelopes:** Recipient public-key wrapping (X25519 / ML-KEM) is reserved for envelope version `0x02`.
 
 ---
 
@@ -358,8 +426,16 @@ Folio requires **zero printer firmware support**:
 
 ---
 
-## 13. Conformance & Resource Safety Limits
+## 13. Conformance Profiles & Resource Safety Limits
 
+### 13.1 Conformance Profiles
+Implementations MAY claim conformance to one or more of the following profiles:
+- **Folio Core Reader:** Enforces strict ZIP/JSON/integrity checks (Sections 2, 11.1, 13.2), parses `manifest.json`, `semantic.json`, and `index.json`, and supports text extraction or visual rendering of `pages/*.fpg`.
+- **Folio Strict Validator:** Enforces all `MUST` / `MUST NOT` / `FORBIDDEN` rules in Sections 2–11, including SHA-256 asset verification, Ed25519 signature verification, `#node`/`#artifact` binding, Unicode NFC text parity, and hidden-text legibility checks.
+- **Folio Writer:** Produces canonical JCS JSON, sorted ISO/IEC 21320-1 ZIP archives with uncompressed `mimetype` first, embedded content-addressed assets, valid `index.json`, and catch-all `integrity.json`.
+- **Folio Print Renderer:** Implements unhinted outline rasterization, pure SI `mm` scaling, premultiplied sRGB Porter-Duff `source-over` compositing, `#layer` filtering, and (when advertising CMYK support) ICC v2/v4 `.cmyk` conversion.
+
+### 13.2 Resource Safety Limits
 Conformant readers MUST enforce bounded resource usage to prevent decompression bombs and memory-exhaustion attacks:
 - **JSON Nesting Depth:** Maximum `64` levels.
 - **Graphics State Stack:** Maximum `64` nested `save`/`restore` frames.

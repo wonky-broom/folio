@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "folio/ttf_subset.hpp"
 
 #include "stb_truetype.h"

@@ -23,7 +23,7 @@ Folio is a clean-room replacement for PDF built for 100-year longevity, zero exe
 
 ## Specification
 
-Read the complete v1.0 specification in **[SPEC.md](./SPEC.md)**.
+Read the complete v1.0-rc1 specification in **[SPEC.md](./SPEC.md)** (licensed under the **Community Specification License 1.0**).
 
 Highlights of Folio v1.0:
 - **Dual-Layer by Mandate:** Every visual mark in `pages/*.fpg` is bound to `#node <id>` in `semantic.json` or explicitly declared `#artifact <role>`.
@@ -93,7 +93,10 @@ Outputs:
 
 ```text
 folio/
-├── SPEC.md                 # Folio v1.0 Draft Specification
+├── SPEC.md                 # Folio v1.0-rc1 Specification (CSL 1.0)
+├── SPEC-LICENSE.md         # Community Specification License 1.0 (for SPEC.md)
+├── LICENSE                 # Apache License 2.0 (for libfolio, CLI, tests & web viewer)
+├── NOTICE                  # Attribution & third-party license notices
 ├── Makefile                # Zero-dependency C++20 build & test runner
 ├── include/folio/          # Public C++20 headers + C API (folio_c.h)
 ├── src/                    # libfolio implementation + reference CLI (cli.cpp)
@@ -112,4 +115,7 @@ make wasm
 
 ## License
 
-MIT License — see [LICENSE](./LICENSE). The Folio v1.0 specification (`SPEC.md`) is open and free to implement.
+Folio separates its specification license from its reference-implementation license:
+
+- **Specification ([`SPEC.md`](./SPEC.md)):** Licensed under the **[Community Specification License 1.0](./SPEC-LICENSE.md)** (`CSL 1.0`), providing a royalty-free copyright and mutual patent license for all implementations.
+- **Reference Library, CLI, Tests & Web Viewer (`libfolio`, `folio`, `web/`):** Licensed under the **[Apache License, Version 2.0](./LICENSE)** (`Apache-2.0`). See [`NOTICE`](./NOTICE) for attribution and vendored third-party components (Monocypher 4.0.2 under 2-clause BSD / CC0 1.0; stb under MIT / Unlicense).

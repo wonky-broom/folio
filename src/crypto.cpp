@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "folio/crypto.hpp"
 #include "folio/json.hpp"
 #include "folio/sha256.hpp"

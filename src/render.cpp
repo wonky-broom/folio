@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "folio/render.hpp"
 
 #define STB_TRUETYPE_IMPLEMENTATION

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "folio/folio_c.h"
 #include "folio/folio.hpp"
 #include "folio/markdown.hpp"
