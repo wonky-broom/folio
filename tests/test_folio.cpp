@@ -373,6 +373,14 @@ void test_nfc_and_binary_asset_guards() {
           "lossless .cmyk raster asset validates in CMYK document");
     auto cimg = render_page(doc4, 0, 72.0);
     check(cimg.ok(), "lossless .cmyk raster asset renders cleanly");
+
+    // Forward-compatibility: 1.x minor revision accepted, 2.0 major revision rejected
+    auto doc_v12 = Document::create_demo();
+    doc_v12.manifest.folio = "1.2";
+    check(doc_v12.validate().valid(), "forward-compat: accepts additive 1.2 minor revision");
+    doc_v12.manifest.folio = "2.0";
+    check(!doc_v12.validate().valid() && has_issue_code(doc_v12.validate(), "MANIFEST_VERSION"),
+          "forward-compat: rejects breaking 2.0 major revision");
 }
 
 }  // namespace

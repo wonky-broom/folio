@@ -112,7 +112,7 @@ MUST be UTF-8 JSON serialized according to RFC 8785 (JSON Canonicalization Schem
 ```
 
 ### Required Fields
-- `folio`: Version string, `"1.0"`.
+- `folio`: SemVer `"MAJOR.MINOR"` string (`"1.0"`). Readers MUST accept any `"1.x"` minor revision (ignoring unknown optional JSON keys and unknown optional top-level files) and MUST reject unsupported major versions (e.g., `"2.0"`).
 - `id`: Globally unique document identifier (e.g., `urn:uuid:...`).
 - `title`: UTF-8 string.
 - `lang`: BCP 47 language tag (e.g., `"en-AU"`).
@@ -348,4 +348,5 @@ Conformant readers MUST enforce bounded resource usage to prevent decompression 
 - **Page Dimensions:** `width` and `height` MUST be `> 0.0 mm` and `<= 5000.0 mm` (5 meters).
 - **Decompression Safety:** Readers MUST guard against ZIP/Deflate bombs (recommended default limits: `256 MiB` uncompressed per entry, `100:1` compression ratio, unless explicitly overridden by the user).
 - **ZIP64:** Permitted only when the archive exceeds `4 GiB` or `65,535` entries.
+- **Versioning & Forward Compatibility:** Minor revisions (`1.1`, `1.2`, ...) MUST be strictly additive (optional JSON fields, optional archive files, or new signature algorithms) so v1.0 readers can render and verify `1.x` documents without breaking. Breaking changes (such as new required visual `.fpg` opcodes) require a major version bump (`2.0`).
 - **Bit-Rot Model:** Per-entry ZIP CRC-32 and `integrity.json` SHA-256 provide exact corruption detection with page-level blast-radius isolation. Forward error correction / bit-rot repair is intentionally left to the storage or archival layer (e.g., ZFS/Btrfs, replication, or external PAR2 sidecars).

@@ -19,6 +19,14 @@ bool is_allowed_node_type(std::string_view t) {
     return kTypes.count(t) > 0;
 }
 
+bool is_supported_major_version(std::string_view v) {
+    if (v.size() < 3 || v[0] != '1' || v[1] != '.') return false;
+    for (size_t i = 2; i < v.size(); ++i) {
+        if (v[i] < '0' || v[i] > '9') return false;
+    }
+    return true;
+}
+
 bool is_allowed_asset_ext(std::string_view ext) {
     return ext == "otf" || ext == "ttf" || ext == "png" || ext == "jpg" || ext == "icc" || ext == "cmyk";
 }
@@ -733,8 +741,8 @@ Status Document::save_file(const std::string& path) {
 ValidationReport Document::validate() const {
     ValidationReport report;
 
-    if (manifest.folio != kFolioVersion) {
-        report.add_error("MANIFEST_VERSION", "Unsupported folio version: " + manifest.folio);
+    if (!is_supported_major_version(manifest.folio)) {
+        report.add_error("MANIFEST_VERSION", "Unsupported folio major version: " + manifest.folio);
     }
     if (manifest.origin != "native" && manifest.origin != "scanned-ocr" && manifest.origin != "generated") {
         report.add_error("MANIFEST_ORIGIN", "Invalid manifest.origin: " + manifest.origin);
