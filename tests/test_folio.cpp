@@ -598,6 +598,33 @@ void test_bound_visual_signatures() {
         check(!rz_rep.valid() && caught_rogue, "Smuggled signatures/rogue.txt triggers SIG_UNKNOWN_FILE");
     }
 
+    // Strict archive path allowlist: reject unknown root .bin and binary data/payload.bin
+    {
+        auto d2 = Document::create_demo();
+        d2.data_files["data/payload.bin"] = {0x7f, 'E', 'L', 'F', 0x00, 0x01};
+        auto b2 = d2.save_bytes();
+        auto rep2 = Document::validate_bytes(b2.value().data(), b2.value().size());
+        bool caught_data = false;
+        for (const auto& iss : rep2.issues) {
+            if (iss.code == "DATA_DISALLOWED_EXT") caught_data = true;
+        }
+        check(!rep2.valid() && caught_data, "Disallowed data/payload.bin triggers DATA_DISALLOWED_EXT");
+
+        auto d3 = Document::create_demo();
+        auto b3 = d3.save_bytes();
+        auto z3 = ZipArchive::read_bytes(b3.value().data(), b3.value().size());
+        if (z3.ok()) {
+            z3.value().set_entry("evil.bin", {0x4d, 0x5a, 0x90, 0x00}, false);
+            auto zb = z3.value().write_bytes();
+            auto rep3 = Document::validate_bytes(zb.value().data(), zb.value().size());
+            bool caught_unk = false;
+            for (const auto& iss : rep3.issues) {
+                if (iss.code == "ARCHIVE_UNKNOWN_ENTRY") caught_unk = true;
+            }
+            check(!rep3.valid() && caught_unk, "Unknown root entry evil.bin triggers ARCHIVE_UNKNOWN_ENTRY");
+        }
+    }
+
     // Duplicate field_id claim must be rejected
     check(!doc.sign_field(signer_b, "Party B", "2026-12-29T12:06:00Z", "sig_party_a", ink_b, "dup").ok(),
           "Duplicate claim on already-signed signature_box is rejected");

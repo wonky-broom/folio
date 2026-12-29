@@ -1463,6 +1463,38 @@ ValidationReport Document::validate_bytes(const uint8_t* data, size_t len, const
         }
     }
 
+    // Enforce strict Folio v1.0 archive path allowlist (no arbitrary binaries or unknown entries)
+    for (const auto& [name, entry] : zip.entries()) {
+        bool allowed =
+            (name == "mimetype" || name == "manifest.json" || name == "semantic.json" ||
+             name == "index.json" || name == "integrity.json" || name == "forms.json" ||
+             (name.starts_with("pages/") && name.ends_with(".fpg")) ||
+             name.starts_with("assets/sha256/") ||
+             (name.starts_with("attachments/") && name.ends_with(".folio")) ||
+             (name.starts_with("overlays/") && name.ends_with(".json")) ||
+             name.starts_with("signatures/"));
+        if (!allowed && name.starts_with("data/")) {
+            bool ext_ok = name.ends_with(".json") || name.ends_with(".csv") ||
+                          name.ends_with(".md") || name.ends_with(".txt") ||
+                          name.ends_with(".tsv") || name.ends_with(".xml");
+            if (!ext_ok) {
+                report.add_error("DATA_DISALLOWED_EXT",
+                                 "Disallowed extension in data/ (expected UTF-8 text dataset): " + name);
+                continue;
+            }
+            bool has_nul = std::find(entry.data.begin(), entry.data.end(), uint8_t(0)) != entry.data.end();
+            if (has_nul) {
+                report.add_error("DATA_BINARY", "Binary NUL bytes forbidden in data/ file: " + name);
+                continue;
+            }
+            allowed = true;
+        }
+        if (!allowed) {
+            report.add_error("ARCHIVE_UNKNOWN_ENTRY",
+                             "Disallowed or unknown entry in Folio archive: " + name);
+        }
+    }
+
     // Verify integrity.json matches every base file
     const auto* integ_entry = zip.get_entry("integrity.json");
     if (!integ_entry) {
