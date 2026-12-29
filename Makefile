@@ -51,6 +51,14 @@ $(VIEWER): apps/folio_viewer.cpp $(LIB)
 test: $(TEST_BIN)
 	./$(TEST_BIN)
 
+wasm: web/folio_wasm.cpp $(LIB_SRCS) $(C_SRCS)
+	em++ -std=c++20 -O2 -Iinclude -Ithird_party/monocypher -Ithird_party/stb \
+	  web/folio_wasm.cpp $(LIB_SRCS) $(C_SRCS) \
+	  -s MODULARIZE=1 -s EXPORT_NAME=FolioModule \
+	  -s EXPORTED_FUNCTIONS='["_malloc","_free","_folio_wasm_open","_folio_wasm_render_page","_folio_wasm_rgba_ptr","_folio_wasm_rgba_width","_folio_wasm_rgba_height","_folio_wasm_close"]' \
+	  -s EXPORTED_RUNTIME_METHODS='["ccall","HEAPU8"]' \
+	  -s ALLOW_MEMORY_GROWTH=1 -o web/folio.js
+
 clean:
 	rm -rf $(BUILD_DIR)
 

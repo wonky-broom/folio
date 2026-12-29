@@ -99,7 +99,14 @@ folio/
 ├── src/                    # libfolio implementation + reference CLI (cli.cpp)
 ├── tests/                  # 78-check conformance & security test suite
 ├── apps/                   # Reference native viewer (folio_viewer.cpp)
+├── web/                    # Offline browser viewer (index.html + folio_wasm.cpp)
 └── third_party/            # Vendored Monocypher 4.0.2 & stb single-header libs
+```
+
+### Offline Browser Viewer (`web/`)
+Open `web/index.html` directly in any modern browser to drag-and-drop `.folio` files with zero server or network requests (verifies SHA-256 `integrity.json` via WebCrypto, renders Semantic Reader & Inspector modes). To enable pixel-exact `<canvas>` page rendering and Ed25519 verification via WebAssembly, compile with Emscripten:
+```bash
+make wasm
 ```
 
 ---

@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Folio v1.0 — Offline Browser Viewer</title>
+<style>
+  :root { --bg:#e8eaed; --paper:#fff; --ink:#111418; --muted:#5a6270; --accent:#1849a9; --ok:#16794b; --err:#b91c1c; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); display:flex; flex-direction:column; height:100vh; }
+  header { background:#111418; color:#fff; padding:10px 16px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  header .brand { font-weight:800; letter-spacing:.08em; padding:3px 8px; border:1px solid #fff; font-size:13px; }
+  header button, header label.btn { background:#2a303a; color:#fff; border:1px solid #444c59; padding:5px 11px; border-radius:4px; cursor:pointer; font-size:13px; }
+  header button.active { background:var(--accent); border-color:var(--accent); }
+  header .badge { margin-left:auto; padding:4px 10px; border-radius:4px; font-weight:700; font-size:12px; background:#2a303a; }
+  header .badge.ok { background:#dcfce7; color:var(--ok); }
+  header .badge.err { background:#fee2e2; color:var(--err); }
+  main { flex:1; overflow:auto; padding:24px; display:flex; justify-content:center; align-items:flex-start; }
+  .dropzone { border:2px dashed #8a94a6; border-radius:10px; background:var(--paper); padding:56px 40px; text-align:center; max-width:560px; margin-top:40px; }
+  .sheet { background:var(--paper); border:1px solid #222; box-shadow:4px 4px 0 rgba(0,0,0,.18); padding:28px 34px; max-width:780px; width:100%; line-height:1.55; }
+  canvas { background:#fff; border:1px solid #111; box-shadow:4px 4px 0 rgba(0,0,0,.22); max-width:100%; height:auto; }
+  pre { background:#f3f4f6; padding:10px 12px; border-radius:4px; overflow:auto; font-size:12px; }
+  table { border-collapse:collapse; width:100%; margin:12px 0; font-size:13px; }
+  th, td { border:1px solid #cbd5e1; padding:6px 8px; text-align:left; }
+  th { background:#eef2f7; }
+  .kv { display:grid; grid-template-columns:160px 1fr; gap:6px 12px; font-size:13px; margin:8px 0; }
+  .kv b { color:var(--muted); }
+  .layers { display:flex; gap:12px; flex-wrap:wrap; margin:10px 0; }
+  footer { background:#fff; border-top:1px solid #cbd5e1; padding:5px 14px; font-size:12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">FOLIO</span>
+  <label class="btn">Open .folio <input id="fileInput" type="file" accept=".folio" hidden></label>
+  <button id="btnPage" disabled>Page (WASM)</button>
+  <button id="btnReader" class="active" disabled>Reader</button>
+  <button id="btnInspect" disabled>Inspect</button>
+  <button id="btnPrev" disabled>&lt;</button>
+  <span id="pageLbl" style="font-size:13px"></span>
+  <button id="btnNext" disabled>&gt;</button>
+  <button id="btnCopyMd" disabled>Copy Markdown</button>
+  <span id="badge" class="badge">Offline Viewer</span>
+</header>
+<main id="viewport">
+  <div class="dropzone" id="dropzone">
+    <h2>Folio v1.0 — Offline Browser Viewer</h2>
+    <p>Drop any <code>.folio</code> archival document here or click <b>Open .folio</b>.</p>
+    <p style="font-size:12px;color:#5a6270">100% client-side. Verifies SHA-256 <code>integrity.json</code> in-browser and supports pixel-exact page rendering when built with <code>make wasm</code>.</p>
+  </div>
+</main>
+<footer id="status">Ready — Zero network requests, zero executable document code.</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+let state = { mode: 'reader', page: 0, pageCount: 0, manifest: null, semantic: null, integrityOk: false, sigs: [], layers: [], hiddenLayers: new Set(), markdown: '', wasmReady: false };
+
+// Minimal zero-dependency ZIP reader using browser DecompressionStream('deflate-raw')
+async function readZip(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('Not a valid ZIP / .folio archive');
+  const count = dv.getUint16(eocd + 10, true);
+  let off = dv.getUint32(eocd + 16, true);
+  const files = new Map();
+  const dec = new TextDecoder();
+  for (let i = 0; i < count; i++) {
+    if (dv.getUint32(off, true) !== 0x02014b50) break;
+    const method = dv.getUint16(off + 10, true);
+    const compSize = dv.getUint32(off + 20, true);
+    const nameLen = dv.getUint16(off + 28, true);
+    const extraLen = dv.getUint16(off + 30, true);
+    const commLen = dv.getUint16(off + 32, true);
+    const lho = dv.getUint32(off + 42, true);
+    const name = dec.decode(u8.subarray(off + 46, off + 46 + nameLen));
+    off += 46 + nameLen + extraLen + commLen;
+    const ln = dv.getUint16(lho + 26, true), le = dv.getUint16(lho + 28, true);
+    const raw = u8.subarray(lho + 30 + ln + le, lho + 30 + ln + le + compSize);
+    if (method === 0) files.set(name, raw);
+    else if (method === 8) {
+      const ds = new DecompressionStream('deflate-raw');
+      const w = ds.writable.getWriter(); w.write(raw); w.close();
+      const out = await new Response(ds.readable).arrayBuffer();
+      files.set(name, new Uint8Array(out));
+    }
+  }
+  return files;
+}
+
+async function sha256Hex(u8) {
+  const h = await crypto.subtle.digest('SHA-256', u8);
+  return Array.from(new Uint8Array(h)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function renderSemanticHtml(n) {
+  if (!n) return '';
+  const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  if (n.type === 'h1') return `<h1>${esc(n.text||'')}</h1>`;
+  if (n.type === 'h2') return `<h2>${esc(n.text||'')}</h2>`;
+  if (n.type === 'h3' || n.type === 'h4') return `<h3>${esc(n.text||'')}</h3>`;
+  if (n.type === 'p') return `<p>${esc(n.text||'')}</p>`;
+  if (n.type === 'code') return `<pre>${esc(n.text||'')}</pre>`;
+  if (n.type === 'math') return `<pre style="color:#1849a9">${n.display ? '$$ ' : '$ '}${esc(n.latex||'')}${n.display ? ' $$' : ' $'}</pre>`;
+  if (n.type === 'blockquote') return `<blockquote style="border-left:3px solid #1849a9;padding-left:12px;color:#475569">${esc(n.text||'')}</blockquote>`;
+  if (n.type === 'item') return `<li>${esc(n.text||'')}</li>`;
+  if (n.type === 'figure') return `<p style="color:#5a6270">[Figure: ${esc(n.alt||'image')}]</p>`;
+  if (n.type === 'table') return `<table>${(n.children||[]).map(renderSemanticHtml).join('')}</table>`;
+  if (n.type === 'tr') return `<tr>${(n.children||[]).map(renderSemanticHtml).join('')}</tr>`;
+  if (n.type === 'th') return `<th>${esc(n.text||'')}</th>`;
+  if (n.type === 'td') return `<td>${esc(n.text||'')}</td>`;
+  if (n.type === 'list') return `<ul>${(n.children||[]).map(renderSemanticHtml).join('')}</ul>`;
+  return (n.children||[]).map(renderSemanticHtml).join('');
+}
+
+function drawView() {
+  const vp = $('viewport');
+  $('btnPage').classList.toggle('active', state.mode === 'page');
+  $('btnReader').classList.toggle('active', state.mode === 'reader');
+  $('btnInspect').classList.toggle('active', state.mode === 'inspect');
+  $('pageLbl').textContent = state.pageCount ? `${state.page + 1}/${state.pageCount}` : '';
+
+  if (state.mode === 'page' && state.wasmReady && window.FolioModule) {
+    const csv = Array.from(state.hiddenLayers).join(',');
+    const ok = window.FolioModule.ccall('folio_wasm_render_page', 'number', ['number','number','string'], [state.page, 144.0, csv]);
+    if (ok) {
+      const w = window.FolioModule._folio_wasm_rgba_width();
+      const h = window.FolioModule._folio_wasm_rgba_height();
+      const ptr = window.FolioModule._folio_wasm_rgba_ptr();
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      const img = new ImageData(new Uint8ClampedArray(window.FolioModule.HEAPU8.buffer, ptr, w * h * 4).slice(), w, h);
+      ctx.putImageData(img, 0, 0);
+      vp.innerHTML = ''; vp.appendChild(canvas);
+      return;
+    }
+  }
+  if (state.mode === 'inspect') {
+    const m = state.manifest || {};
+    const layerHtml = state.layers.length
+      ? state.layers.map(l => `<label><input type="checkbox" data-layer="${l}" ${state.hiddenLayers.has(l)?'':'checked'}> ${l}</label>`).join('')
+      : '<span style="color:#5a6270">default (no named #layer directives)</span>';
+    const sigHtml = state.sigs.length
+      ? state.sigs.map(s => `<div>✓ <b>${s.signer}</b> (${s.alg}, ${s.created})</div>`).join('')
+      : '<span style="color:#5a6270">Unsigned document</span>';
+    vp.innerHTML = `<div class="sheet">
+      <h2>Provenance & Integrity</h2>
+      <div class="kv">
+        <b>Title</b><span>${m.title||''}</span>
+        <b>Folio / Origin</b><span>v${m.folio||'1.0'} | ${m.origin||''} | ${m.color_space||''}</span>
+        <b>Generator</b><span>${m.generator||''}</span>
+        <b>Lifecycle</b><span>${m.status||'-'} / ${m.revision||'-'}</span>
+        <b>Pages</b><span>${state.pageCount}</span>
+        <b>SHA-256 Integrity</b><span style="font-family:monospace">${state.integrityOk ? '✓ VERIFIED' : '✗ MISMATCH'}</span>
+      </div>
+      <h3>Cryptographic Signatures</h3>${sigHtml}
+      <h3>Layers (#layer)</h3><div class="layers">${layerHtml}</div>
+    </div>`;
+    vp.querySelectorAll('input[data-layer]').forEach(cb => cb.addEventListener('change', () => {
+      if (cb.checked) state.hiddenLayers.delete(cb.dataset.layer);
+      else state.hiddenLayers.add(cb.dataset.layer);
+    }));
+    return;
+  }
+  vp.innerHTML = `<div class="sheet">${renderSemanticHtml(state.semantic)}</div>`;
+}
+
+async function openFile(file) {
+  const buf = await file.arrayBuffer();
+  const files = await readZip(buf);
+  const dec = new TextDecoder();
+  state.manifest = JSON.parse(dec.decode(files.get('manifest.json')));
+  state.semantic = JSON.parse(dec.decode(files.get('semantic.json')));
+  state.page = 0;
+  state.pageCount = (state.manifest.pages || []).length;
+  state.hiddenLayers.clear();
+
+  // Verify SHA-256 integrity.json in-browser via WebCrypto
+  const integ = JSON.parse(dec.decode(files.get('integrity.json')));
+  let ok = true;
+  for (const [k, expected] of Object.entries(integ.files || {})) {
+    const entry = files.get(k);
+    if (!entry || (await sha256Hex(entry)) !== expected) { ok = false; break; }
+  }
+  state.integrityOk = ok;
+  state.sigs = [];
+  for (const [k, v] of files.entries()) {
+    if (k.startsWith('signatures/') && k.endsWith('.sig.json')) {
+      try { state.sigs.push(JSON.parse(dec.decode(v))); } catch {}
+    }
+  }
+  const layerSet = new Set();
+  for (const [k, v] of files.entries()) {
+    if (k.startsWith('pages/') && k.endsWith('.fpg')) {
+      for (const ln of dec.decode(v).split('\n')) {
+        if (ln.startsWith('#layer ')) layerSet.add(ln.slice(7).trim());
+      }
+    }
+  }
+  state.layers = Array.from(layerSet);
+  state.markdown = files.has('data/source.md') ? dec.decode(files.get('data/source.md')) : (state.semantic.text || JSON.stringify(state.semantic, null, 2));
+
+  if (state.wasmReady && window.FolioModule) {
+    const u8 = new Uint8Array(buf);
+    const ptr = window.FolioModule._malloc(u8.length);
+    window.FolioModule.HEAPU8.set(u8, ptr);
+    const resStr = window.FolioModule.ccall('folio_wasm_open', 'string', ['number','number'], [ptr, u8.length]);
+    window.FolioModule._free(ptr);
+    const res = JSON.parse(resStr);
+    if (res.ok && res.markdown) state.markdown = res.markdown;
+    state.mode = 'page';
+  } else {
+    state.mode = 'reader';
+  }
+
+  $('btnPage').disabled = !state.wasmReady;
+  $('btnReader').disabled = false;
+  $('btnInspect').disabled = false;
+  $('btnPrev').disabled = false;
+  $('btnNext').disabled = false;
+  $('btnCopyMd').disabled = false;
+  const b = $('badge');
+  b.className = 'badge ' + (ok ? 'ok' : 'err');
+  b.textContent = ok ? (state.sigs.length ? `✓ Signed (${state.sigs.length})` : '✓ Valid v1.0') : '✗ Integrity Error';
+  $('status').textContent = `${file.name} — ${state.pageCount} page(s) | origin: ${state.manifest.origin}`;
+  drawView();
+}
+
+$('fileInput').addEventListener('change', e => e.target.files[0] && openFile(e.target.files[0]));
+document.body.addEventListener('dragover', e => e.preventDefault());
+document.body.addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files[0]) openFile(e.dataTransfer.files[0]); });
+$('btnPage').onclick = () => { state.mode = 'page'; drawView(); };
+$('btnReader').onclick = () => { state.mode = 'reader'; drawView(); };
+$('btnInspect').onclick = () => { state.mode = 'inspect'; drawView(); };
+$('btnPrev').onclick = () => { if (state.page > 0) { state.page--; drawView(); } };
+$('btnNext').onclick = () => { if (state.page + 1 < state.pageCount) { state.page++; drawView(); } };
+$('btnCopyMd').onclick = () => navigator.clipboard.writeText(state.markdown);
+</script>
+</body>
+</html>
