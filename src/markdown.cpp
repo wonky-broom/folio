@@ -183,7 +183,7 @@ struct FontMetricsCache {
             return double(text.size()) * size_mm * 0.50;
         }
         const auto& fi = it->second.info;
-        float scale = stbtt_ScaleForPixelHeight(&fi, static_cast<float>(size_mm));
+        float scale = stbtt_ScaleForMappingEmToPixels(&fi, static_cast<float>(size_mm));
         double w = 0.0;
         size_t pos = 0;
         uint32_t cp = 0;

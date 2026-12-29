@@ -221,7 +221,7 @@ double folio_measure_text_mm(FolioBuilder* b, const char* font_id,
     if (ait == b->doc.assets.end() || ait->second.size() < 16) return double(sv.size()) * size_mm * 0.45;
     stbtt_fontinfo fi{};
     if (!stbtt_InitFont(&fi, ait->second.data(), 0)) return double(sv.size()) * size_mm * 0.45;
-    float scale = stbtt_ScaleForPixelHeight(&fi, static_cast<float>(size_mm));
+    float scale = stbtt_ScaleForMappingEmToPixels(&fi, static_cast<float>(size_mm));
     double w = 0.0;
     size_t pos = 0;
     int prev_gid = 0;

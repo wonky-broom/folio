@@ -578,7 +578,7 @@ Result<ImageBuffer> render_page(const Document& doc, size_t page_index, double d
                 if (fit == font_cache.end() || !fit->second.valid) break;
                 const auto& fi = fit->second.info;
                 double font_px = st.font_size_mm * st.mtx.scale_y();
-                float scale = stbtt_ScaleForPixelHeight(&fi, static_cast<float>(font_px));
+                float scale = stbtt_ScaleForMappingEmToPixels(&fi, static_cast<float>(font_px));
                 Vec2 pen = st.mtx.apply(op.nums[0], op.nums[1]);
                 size_t pos = 0;
                 uint32_t cp = 0;
@@ -601,7 +601,7 @@ Result<ImageBuffer> render_page(const Document& doc, size_t page_index, double d
                 if (fit == font_cache.end() || !fit->second.valid) break;
                 const auto& fi = fit->second.info;
                 double font_px = st.font_size_mm * st.mtx.scale_y();
-                float scale = stbtt_ScaleForPixelHeight(&fi, static_cast<float>(font_px));
+                float scale = stbtt_ScaleForMappingEmToPixels(&fi, static_cast<float>(font_px));
                 Vec2 pen = st.mtx.apply(op.nums[0], op.nums[1]);
                 for (const auto& ga : op.glyphs) {
                     draw_glyph_at(fi, int(ga.gid), scale, pen.x, pen.y, st.fill, st.alpha);

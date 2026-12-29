@@ -250,7 +250,7 @@ struct MathMeasurer {
 
     double measure(std::string_view text, double size_mm) const {
         if (!valid) return double(text.size()) * size_mm * 0.55;
-        float scale = stbtt_ScaleForPixelHeight(&fi, static_cast<float>(size_mm));
+        float scale = stbtt_ScaleForMappingEmToPixels(&fi, static_cast<float>(size_mm));
         double w = 0.0;
         size_t pos = 0;
         uint32_t cp = 0;
