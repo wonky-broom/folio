@@ -317,6 +317,7 @@ std::optional<BorderEdge> parse_border(const std::string& s) {
 
 struct OdfStyle {
     std::string parent;
+    std::optional<std::string> master_page_name;
     std::optional<bool> bold;
     std::optional<bool> italic;
     std::optional<double> font_size_mm;
@@ -342,6 +343,7 @@ struct OdfStyle {
 };
 
 struct ResolvedStyle {
+    std::string master_page_name;
     bool bold = false;
     bool italic = false;
     bool mono = false;
@@ -366,9 +368,19 @@ struct ResolvedStyle {
     bool break_before_page = false;
 };
 
+struct PageGeom {
+    double w_mm = 210.0;
+    double h_mm = 297.0;
+    double margin_l_mm = 20.0;
+    double margin_r_mm = 20.0;
+    double margin_t_mm = 20.0;
+    double margin_b_mm = 20.0;
+};
+
 class StyleSheet {
 public:
     std::map<std::string, OdfStyle> styles;
+    std::map<std::string, PageGeom> page_layouts;
     ResolvedStyle default_para;
     double page_w_mm = 210.0;
     double page_h_mm = 297.0;
@@ -444,13 +456,29 @@ public:
     void collect_from(const XmlNode& root) {
         for (const auto& ch : root.children) {
             if (ch.is_text) continue;
-            if (ch.tag == "page-layout-properties") {
-                if (auto v = parse_length_mm(ch.attr("page-width")); v && *v > 50.0 && *v <= 5000.0) page_w_mm = *v;
-                if (auto v = parse_length_mm(ch.attr("page-height")); v && *v > 50.0 && *v <= 5000.0) page_h_mm = *v;
-                if (auto v = parse_length_mm(ch.attr("margin-left")); v && *v >= 5.0 && *v < 80.0) margin_l_mm = *v;
-                if (auto v = parse_length_mm(ch.attr("margin-right")); v && *v >= 5.0 && *v < 80.0) margin_r_mm = *v;
-                if (auto v = parse_length_mm(ch.attr("margin-top")); v && *v >= 5.0 && *v < 80.0) margin_t_mm = *v;
-                if (auto v = parse_length_mm(ch.attr("margin-bottom")); v && *v >= 5.0 && *v < 80.0) margin_b_mm = *v;
+            if (ch.tag == "page-layout") {
+                std::string pname = ch.attr("name");
+                PageGeom g;
+                if (const auto* plp = ch.find_direct("page-layout-properties")) {
+                    if (auto v = parse_length_mm(plp->attr("page-width")); v && *v > 50.0 && *v <= 5000.0) g.w_mm = *v;
+                    if (auto v = parse_length_mm(plp->attr("page-height")); v && *v > 50.0 && *v <= 5000.0) g.h_mm = *v;
+                    if (auto v = parse_length_mm(plp->attr("margin-left")); v && *v >= 5.0 && *v < 80.0) g.margin_l_mm = *v;
+                    if (auto v = parse_length_mm(plp->attr("margin-right")); v && *v >= 5.0 && *v < 80.0) g.margin_r_mm = *v;
+                    if (auto v = parse_length_mm(plp->attr("margin-top")); v && *v >= 5.0 && *v < 80.0) g.margin_t_mm = *v;
+                    if (auto v = parse_length_mm(plp->attr("margin-bottom")); v && *v >= 5.0 && *v < 80.0) g.margin_b_mm = *v;
+                }
+                if (!pname.empty()) {
+                    if (page_layouts.empty()) {
+                        page_w_mm = g.w_mm;
+                        page_h_mm = g.h_mm;
+                        margin_l_mm = g.margin_l_mm;
+                        margin_r_mm = g.margin_r_mm;
+                        margin_t_mm = g.margin_t_mm;
+                        margin_b_mm = g.margin_b_mm;
+                    }
+                    page_layouts[pname] = g;
+                }
+                continue;
             } else if (ch.tag == "default-style" && ch.attr("family") == "paragraph") {
                 OdfStyle ds;
                 parse_style_children(ch, ds);
@@ -463,6 +491,8 @@ public:
                 if (!name.empty()) {
                     OdfStyle st;
                     st.parent = ch.attr("parent-style-name");
+                    std::string mp = ch.attr("master-page-name");
+                    if (!mp.empty()) st.master_page_name = mp;
                     parse_style_children(ch, st);
                     styles[name] = std::move(st);
                 }
@@ -484,6 +514,7 @@ public:
         ResolvedStyle out = base;
         for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
             const OdfStyle* s = *it;
+            if (s->master_page_name) out.master_page_name = *s->master_page_name;
             if (s->bold) out.bold = *s->bold;
             if (s->italic) out.italic = *s->italic;
             if (s->mono) out.mono = true;
@@ -611,10 +642,27 @@ struct HeaderLogo {
     double h_mm = 10.0;
 };
 
+struct HeaderSpec {
+    bool present = false;
+    std::optional<HeaderLogo> logo;
+    std::string left_text;
+    bool left_bold = true;
+};
+
 struct PageFooterSpec {
     bool present = false;
     std::string left_text;
     bool has_page_number = false;
+};
+
+struct MasterPageSpec {
+    std::string name;
+    std::string layout_name;
+    std::string next_style_name;
+    HeaderSpec header_first;
+    HeaderSpec header;
+    PageFooterSpec footer_first;
+    PageFooterSpec footer;
 };
 
 struct PageFrameSpec {
@@ -837,11 +885,11 @@ struct OdtLayout {
     const ZipArchive& odt_zip;
     FontMetrics metrics;
 
-    bool has_header_first = false;
-    std::optional<HeaderLogo> first_header_logo;
-    std::optional<HeaderLogo> reg_header_logo;
-    PageFooterSpec first_footer;
-    PageFooterSpec reg_footer;
+    std::map<std::string, MasterPageSpec> master_pages;
+    std::string default_master_name;
+    std::string cur_master_name;
+    PageGeom cur_geom;
+    bool page_has_body = false;
 
     std::map<int, std::vector<PageFrameSpec>> page_frames;
     std::map<int, std::vector<ExclusionBand>> page_exclusions;
@@ -866,12 +914,13 @@ struct OdtLayout {
     }
 
     double active_col_x() const {
-        if (col_count <= 1) return ss.margin_l_mm;
-        return ss.margin_l_mm + double(cur_col) * (active_col_w() + col_gap_mm);
+        if (col_count <= 1) return cur_geom.margin_l_mm;
+        return cur_geom.margin_l_mm + double(cur_col) * (active_col_w() + col_gap_mm);
     }
 
     OdtLayout(Document& d, const StyleSheet& s, const ZipArchive& z) : doc(d), ss(s), odt_zip(z) {
-        content_w = std::max(60.0, ss.page_w_mm - ss.margin_l_mm - ss.margin_r_mm);
+        cur_geom = PageGeom{ss.page_w_mm, ss.page_h_mm, ss.margin_l_mm, ss.margin_r_mm, ss.margin_t_mm, ss.margin_b_mm};
+        content_w = std::max(60.0, cur_geom.w_mm - cur_geom.margin_l_mm - cur_geom.margin_r_mm);
         for (const auto& [fid, fd] : doc.manifest.fonts) {
             auto it = doc.assets.find(fd.asset);
             if (it != doc.assets.end()) metrics.add(fid, it->second);
@@ -904,46 +953,89 @@ struct OdtLayout {
         return ap;
     }
 
-    void new_page() {
+    void new_page(const std::string& override_master = "") {
+        if (!override_master.empty()) {
+            cur_master_name = override_master;
+        } else if (cur_page == 0) {
+            if (cur_master_name.empty()) cur_master_name = default_master_name;
+        } else {
+            auto it = master_pages.find(cur_master_name);
+            if (it != master_pages.end() && !it->second.next_style_name.empty() &&
+                master_pages.count(it->second.next_style_name)) {
+                cur_master_name = it->second.next_style_name;
+            }
+        }
+
+        const MasterPageSpec* mp = nullptr;
+        if (auto it = master_pages.find(cur_master_name); it != master_pages.end()) {
+            mp = &it->second;
+        } else if (!default_master_name.empty() && master_pages.count(default_master_name)) {
+            mp = &master_pages.at(default_master_name);
+        }
+
+        cur_geom = PageGeom{ss.page_w_mm, ss.page_h_mm, ss.margin_l_mm, ss.margin_r_mm, ss.margin_t_mm, ss.margin_b_mm};
+        if (mp && !mp->layout_name.empty()) {
+            if (auto lit = ss.page_layouts.find(mp->layout_name); lit != ss.page_layouts.end()) {
+                cur_geom = lit->second;
+            }
+        }
+        content_w = std::max(60.0, cur_geom.w_mm - cur_geom.margin_l_mm - cur_geom.margin_r_mm);
+
         ++cur_page;
+        page_has_body = false;
         char pbuf[32];
         std::snprintf(pbuf, sizeof(pbuf), "pages/%04d.fpg", cur_page);
-        doc.manifest.pages.push_back(PageDescriptor{pbuf, ss.page_w_mm, ss.page_h_mm, 0.0, std::nullopt});
+        doc.manifest.pages.push_back(PageDescriptor{pbuf, cur_geom.w_mm, cur_geom.h_mm, 0.0, std::nullopt});
         FpgPage pg;
 
-        // First page vs subsequent page header logo
-        const std::optional<HeaderLogo>& logo = (cur_page == 1 && has_header_first) ? first_header_logo : reg_header_logo;
-        if (logo && !logo->asset_path.empty()) {
-            double lx = ss.page_w_mm - ss.margin_r_mm - logo->w_mm;
-            double ly = std::max(6.0, ss.margin_t_mm * 0.45);
-            pg.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "header", "", {}, {}});
-            pg.ops.push_back(FpgOp{FpgOpKind::Image, 0, logo->asset_path, "",
-                                   {lx, ly, logo->w_mm, logo->h_mm}, {}});
+        // First page vs subsequent page header (logo + optional left text)
+        const HeaderSpec* hdr = nullptr;
+        if (mp) {
+            if (cur_page == 1 && mp->header_first.present) hdr = &mp->header_first;
+            else if (mp->header.present) hdr = &mp->header;
+        }
+        double header_bot = cur_geom.margin_t_mm;
+        if (hdr) {
+            double ly = std::max(6.0, cur_geom.margin_t_mm * 0.55);
+            if (!hdr->left_text.empty()) {
+                pg.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "header", "", {}, {}});
+                pg.ops.push_back(FpgOp{FpgOpKind::Font, 0, hdr->left_bold ? "f_bold" : "f_body", "", {3.8}, {}});
+                pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.08, 0.09, 0.11, 1.0}, {}});
+                double ty = ly + (hdr->logo ? hdr->logo->h_mm * 0.65 : 4.0);
+                pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", hdr->left_text, {cur_geom.margin_l_mm, ty}, {}});
+            }
+            if (hdr->logo && !hdr->logo->asset_path.empty()) {
+                double lx = cur_geom.w_mm - cur_geom.margin_r_mm - hdr->logo->w_mm;
+                pg.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "header", "", {}, {}});
+                pg.ops.push_back(FpgOp{FpgOpKind::Image, 0, hdr->logo->asset_path, "",
+                                       {lx, ly, hdr->logo->w_mm, hdr->logo->h_mm}, {}});
+                header_bot = std::max(header_bot, ly + hdr->logo->h_mm + 4.0);
+            }
         }
 
         // First page vs subsequent page footer
-        const PageFooterSpec& ftr = (cur_page == 1 && first_footer.present) ? first_footer : reg_footer;
-        if (!ftr.left_text.empty() || ftr.has_page_number) {
-            double fy = ss.page_h_mm - std::max(8.0, ss.margin_b_mm * 0.45);
+        const PageFooterSpec* ftr = nullptr;
+        if (mp) {
+            if (cur_page == 1 && mp->footer_first.present) ftr = &mp->footer_first;
+            else if (mp->footer.present) ftr = &mp->footer;
+        }
+        if (ftr && (!ftr->left_text.empty() || ftr->has_page_number)) {
+            double fy = cur_geom.h_mm - std::max(8.0, cur_geom.margin_b_mm * 0.45);
             pg.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "footer", "", {}, {}});
             pg.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_body", "", {2.7}, {}});
             pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.32, 0.35, 0.40, 1.0}, {}});
-            if (!ftr.left_text.empty()) {
-                pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", ftr.left_text, {ss.margin_l_mm, fy}, {}});
+            if (!ftr->left_text.empty()) {
+                pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", ftr->left_text, {cur_geom.margin_l_mm, fy}, {}});
             }
-            if (ftr.has_page_number) {
+            if (ftr->has_page_number) {
                 std::string pnum = "Page " + std::to_string(cur_page);
                 double pw = metrics.measure_mm("f_body", 2.7, pnum);
-                pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", pnum, {ss.page_w_mm - ss.margin_r_mm - pw, fy}, {}});
+                pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", pnum, {cur_geom.w_mm - cur_geom.margin_r_mm - pw, fy}, {}});
             }
         }
 
         doc.pages.push_back(std::move(pg));
-        cur_y = ss.margin_t_mm;
-        if (logo && !logo->asset_path.empty()) {
-            double header_bot = std::max(6.0, ss.margin_t_mm * 0.45) + logo->h_mm + 4.0;
-            if (header_bot > cur_y) cur_y = header_bot;
-        }
+        cur_y = header_bot;
 
         // Render any page-anchored frames belonging to this page
         auto pfit = page_frames.find(cur_page);
@@ -958,11 +1050,11 @@ struct OdtLayout {
             }
             in_floating_frame = false;
             cur_y = saved_y;
-            // If a full-width page frame sits right near the top of the page (e.g. letterhead block),
+            // If a full-width page frame sits near the top of the page (e.g. letterhead block),
             // start body flow cleanly below it.
             if (auto ex_it = page_exclusions.find(cur_page); ex_it != page_exclusions.end()) {
                 for (const auto& ex : ex_it->second) {
-                    if (ex.y0 <= cur_y + 18.0 && ex.y1 + 4.0 < ss.page_h_mm - ss.margin_b_mm - 20.0) {
+                    if (ex.y0 <= cur_y + 25.0 && ex.y1 + 4.0 < cur_geom.h_mm - cur_geom.margin_b_mm - 20.0) {
                         cur_y = std::max(cur_y, ex.y1 + 4.0);
                     }
                 }
@@ -972,9 +1064,9 @@ struct OdtLayout {
 
     double render_page_frame(const PageFrameSpec& pf) {
         if (!pf.node) return pf.y_mm;
-        double fx = std::clamp(pf.x_mm, 4.0, ss.page_w_mm - 20.0);
-        double fw = std::min(pf.w_mm, ss.page_w_mm - fx - 4.0);
-        double fy = std::clamp(pf.y_mm, 4.0, ss.page_h_mm - 10.0);
+        double fx = std::clamp(pf.x_mm, 4.0, cur_geom.w_mm - 20.0);
+        double fw = std::min(pf.w_mm, cur_geom.w_mm - fx - 4.0);
+        double fy = std::clamp(pf.y_mm, 4.0, cur_geom.h_mm - 10.0);
         double y_cursor = fy;
         for (const auto& ch : pf.node->children) {
             if (ch.is_text) continue;
@@ -1014,7 +1106,7 @@ struct OdtLayout {
             new_page();
         }
         for (int guard = 0; guard < 8; ++guard) {
-            double bot_limit = ss.page_h_mm - ss.margin_b_mm;
+            double bot_limit = cur_geom.h_mm - cur_geom.margin_b_mm;
             auto it = page_exclusions.find(cur_page);
             bool pushed = false;
             if (it != page_exclusions.end()) {
@@ -1060,7 +1152,7 @@ struct OdtLayout {
         if (h_mm <= 0.0 && ih > 0) h_mm = double(ih) * (25.4 / 96.0);
         if (w_mm <= 0.0) w_mm = 60.0;
         if (h_mm <= 0.0) h_mm = 40.0;
-        double max_h = std::max(40.0, ss.page_h_mm - ss.margin_t_mm - ss.margin_b_mm - 12.0);
+        double max_h = std::max(40.0, cur_geom.h_mm - cur_geom.margin_t_mm - cur_geom.margin_b_mm - 12.0);
         if (w_mm > box_w) {
             double sc = box_w / w_mm;
             w_mm *= sc;
@@ -1167,7 +1259,7 @@ struct OdtLayout {
                 }
                 double cw = metrics.measure_mm(wl.toks[ti].fid, wl.toks[ti].sz, chunk);
                 double fsz = wl.toks[ti].sz;
-                double right_edge = std::min(ss.page_w_mm - 2.0, cur_box_x + box_w + 1.5);
+                double right_edge = std::min(cur_geom.w_mm - 2.0, cur_box_x + box_w + 1.5);
                 if (pen_x + cw > right_edge && cw > 0.0) {
                     double avail = std::max(8.0, right_edge - pen_x);
                     fsz = std::max(kMinVisibleFontMm + 0.3, fsz * (avail / cw));
@@ -1193,14 +1285,26 @@ struct OdtLayout {
     double draw_para_in_box(const XmlNode& ch, double box_x, double y, double box_w,
                             int list_depth, bool allow_paginate) {
         ResolvedStyle rs = ss.resolve(ch.attr("style-name"));
-        if (allow_paginate && rs.break_before_page && !doc.pages.empty() && y > ss.margin_t_mm + 5.0) {
+        if (allow_paginate && !rs.master_page_name.empty()) {
+            if (cur_master_name != rs.master_page_name || page_has_body) {
+                new_page(rs.master_page_name);
+                cur_col = 0;
+                col_top_y = cur_y;
+                col_max_y = cur_y;
+                box_x = active_col_x();
+                box_w = active_col_w();
+                y = cur_y;
+            }
+        } else if (allow_paginate && rs.break_before_page && !doc.pages.empty() && (page_has_body || y > cur_geom.margin_t_mm + 5.0)) {
             new_page();
             cur_col = 0;
             col_top_y = cur_y;
             col_max_y = cur_y;
             box_x = active_col_x();
+            box_w = active_col_w();
             y = cur_y;
         }
+        if (allow_paginate) page_has_body = true;
         for (const auto& sub : ch.children) {
             if (!sub.is_text && sub.tag == "frame") {
                 double fw = parse_length_mm(sub.attr("width")).value_or(0.0);
@@ -1239,7 +1343,7 @@ struct OdtLayout {
         double indent = (list_depth > 0) ? (5.5 * double(list_depth)) : std::min(rs.margin_left_mm, box_w * 0.4);
         double max_w = std::max(20.0, box_w - indent);
         auto lines = wrap_runs(runs, metrics, max_w);
-        if (rs.margin_top_mm > 0.0 && y > ss.margin_t_mm + 2.0) {
+        if (rs.margin_top_mm > 0.0 && y > cur_geom.margin_t_mm + 2.0) {
             y += std::min(rs.margin_top_mm, 8.0);
         }
         y = draw_wrapped_lines(nid, lines, box_x + indent, y, max_w, rs.align, allow_paginate,
@@ -1251,14 +1355,26 @@ struct OdtLayout {
 
     double draw_table_in_box(const XmlNode& tbl_node, double box_x, double y, double box_w, bool allow_paginate) {
         ResolvedStyle tbl_st = ss.resolve(tbl_node.attr("style-name"));
-        if (allow_paginate && tbl_st.break_before_page && !doc.pages.empty()) {
-            // Only break if we're not already at the top of a fresh page (or if page 1 has a cover frame!)
-            bool has_page_content = (y > ss.margin_t_mm + 2.0) || page_exclusions.count(cur_page) > 0;
+        if (allow_paginate && !tbl_st.master_page_name.empty()) {
+            if (cur_master_name != tbl_st.master_page_name || page_has_body) {
+                new_page(tbl_st.master_page_name);
+                cur_col = 0;
+                col_top_y = cur_y;
+                col_max_y = cur_y;
+                box_x = active_col_x();
+                box_w = active_col_w();
+                y = cur_y;
+            }
+        } else if (allow_paginate && tbl_st.break_before_page && !doc.pages.empty()) {
+            bool has_page_content = page_has_body || (y > cur_geom.margin_t_mm + 2.0) || page_exclusions.count(cur_page) > 0;
             if (has_page_content) {
                 new_page();
+                box_x = active_col_x();
+                box_w = active_col_w();
                 y = cur_y;
             }
         }
+        if (allow_paginate) page_has_body = true;
 
         // 1. Collect explicit column widths from <table:table-column>
         std::vector<double> explicit_col_w;
@@ -1560,7 +1676,7 @@ struct OdtLayout {
                 if (sec_st.column_count > 1 && col_count == 1) {
                     int prev_cc = col_count, prev_col = cur_col;
                     double prev_gap = col_gap_mm, prev_top = col_top_y, prev_max = col_max_y;
-                    if (cur_y > ss.page_h_mm - ss.margin_b_mm - 25.0) new_page();
+                    if (cur_y > cur_geom.h_mm - cur_geom.margin_b_mm - 25.0) new_page();
                     col_count = sec_st.column_count;
                     col_gap_mm = sec_st.column_gap_mm;
                     cur_col = 0;
@@ -1657,20 +1773,24 @@ Result<Document> import_odt_bytes(const uint8_t* data, size_t len, const OdtOpti
 
     OdtLayout layout(doc, ss, odt_zip);
 
-    // Extract first-page vs regular headers and footers from styles.xml master-styles
-    auto extract_logo = [&](const XmlNode* hdr) -> std::optional<HeaderLogo> {
-        if (!hdr) return std::nullopt;
+    // Extract ALL master-pages (headers, logos, footers, page layouts, next-style-name) from styles.xml
+    auto extract_header = [&](const XmlNode* hdr) -> HeaderSpec {
+        HeaderSpec hs;
+        if (!hdr) return hs;
+        hs.present = true;
         if (const auto* fr = hdr->find_first("frame")) {
             if (const auto* im = fr->find_first("image")) {
                 std::string ap = layout.embed_odt_image(im->attr("href"));
                 if (!ap.empty()) {
                     double lw = parse_length_mm(fr->attr("width")).value_or(28.0);
                     double lh = parse_length_mm(fr->attr("height")).value_or(10.0);
-                    return HeaderLogo{ap, std::min(lw, 55.0), std::min(lh, 22.0)};
+                    hs.logo = HeaderLogo{ap, std::min(lw, 55.0), std::min(lh, 22.0)};
                 }
             }
         }
-        return std::nullopt;
+        std::string ht = trim_str(normalize_whitespace(collect_plain_text(*hdr)));
+        hs.left_text = layout.metrics.sanitize_for_font("f_bold", ht);
+        return hs;
     };
     auto extract_footer = [&](const XmlNode* ftr) -> PageFooterSpec {
         PageFooterSpec spec;
@@ -1687,24 +1807,36 @@ Result<Document> import_odt_bytes(const uint8_t* data, size_t len, const OdtOpti
 
     if (styles_xml) {
         if (const auto* ms = styles_xml->find_first("master-styles")) {
-            if (const auto* mp = ms->find_first("master-page")) {
-                if (const auto* hf = mp->find_direct("header-first")) {
-                    layout.has_header_first = true;
-                    layout.first_header_logo = extract_logo(hf);
+            for (const auto& mp_node : ms->children) {
+                if (mp_node.is_text || mp_node.tag != "master-page") continue;
+                MasterPageSpec mp;
+                mp.name = mp_node.attr("name");
+                mp.layout_name = mp_node.attr("page-layout-name");
+                mp.next_style_name = mp_node.attr("next-style-name");
+                mp.header_first = extract_header(mp_node.find_direct("header-first"));
+                mp.header = extract_header(mp_node.find_direct("header"));
+                mp.footer_first = extract_footer(mp_node.find_direct("footer-first"));
+                mp.footer = extract_footer(mp_node.find_direct("footer"));
+                if (!mp.name.empty()) {
+                    if (layout.default_master_name.empty()) layout.default_master_name = mp.name;
+                    layout.master_pages[mp.name] = std::move(mp);
                 }
-                layout.reg_header_logo = extract_logo(mp->find_direct("header"));
-                layout.first_footer = extract_footer(mp->find_direct("footer-first"));
-                layout.reg_footer = extract_footer(mp->find_direct("footer"));
             }
         }
     }
 
-    // Pre-collect page-anchored frames from <office:text>
+    // Pre-collect page-anchored frames from <office:text>, and detect initial master-page-name
     int max_anchored_page = 1;
     const XmlNode* body = content_xml.value().find_first("text");
+    std::string initial_master;
     if (body) {
         for (const auto& ch : body->children) {
-            if (!ch.is_text && ch.tag == "frame" && ch.attr("anchor-type") == "page") {
+            if (ch.is_text) continue;
+            if (initial_master.empty() && (ch.tag == "p" || ch.tag == "h" || ch.tag == "table")) {
+                ResolvedStyle rs = ss.resolve(ch.attr("style-name"));
+                if (!rs.master_page_name.empty()) initial_master = rs.master_page_name;
+            }
+            if (ch.tag == "frame" && ch.attr("anchor-type") == "page") {
                 PageFrameSpec pf;
                 pf.node = &ch;
                 pf.anchor_page = std::max(1, std::atoi(ch.attr("anchor-page-number", "1").c_str()));
@@ -1718,8 +1850,6 @@ Result<Document> import_odt_bytes(const uint8_t* data, size_t len, const OdtOpti
                     }
                 }
                 ResolvedStyle fst = ss.resolve(ch.attr("style-name"));
-                // Full-width page frames (>= 65% of content width) cannot have text beside them even if
-                // parent style specifies wrap="parallel".
                 pf.wrap_none = (fst.wrap == "none" || fst.wrap.empty() || pf.w_mm >= layout.content_w * 0.65);
                 if (pf.anchor_page > max_anchored_page) max_anchored_page = pf.anchor_page;
                 layout.page_frames[pf.anchor_page].push_back(pf);
@@ -1727,7 +1857,7 @@ Result<Document> import_odt_bytes(const uint8_t* data, size_t len, const OdtOpti
         }
     }
 
-    layout.new_page();
+    layout.new_page(initial_master);
     if (body) {
         layout.process_block_children(*body, 0);
     }
