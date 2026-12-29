@@ -17,7 +17,8 @@ void print_usage() {
         << "folio — Reference CLI for the Folio v1.0 Archival Document Standard\n\n"
         << "Usage:\n"
         << "  folio demo <out.folio>                           Create a valid v1.0 demo .folio file\n"
-        << "  folio build <in.md> <out.folio> [author]         Compile Markdown into a multi-page .folio\n"
+        << "  folio build [--fonts=subset|editable|full] <in.md> <out.folio> [author]\n"
+        << "                                                   Compile Markdown into a multi-page .folio\n"
         << "  folio validate [--json] <file.folio>             Validate ZIP, integrity, signatures, parity & visibility\n"
         << "  folio inspect [--json] <file.folio>              Display manifest metadata, pages, layers, signatures & SHA-256\n"
         << "  folio text <file.folio>                          Extract clean UTF-8 plain text from semantic.json\n"
@@ -63,24 +64,36 @@ int main(int argc, char** argv) {
     }
 
     if (cmd == "build" && argc >= 4) {
-        std::ifstream ifs(argv[2], std::ios::binary);
+        folio::FontEmbedMode font_mode = folio::FontEmbedMode::Subset;
+        std::vector<std::string> pos;
+        for (int i = 2; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a == "--fonts=subset") font_mode = folio::FontEmbedMode::Subset;
+            else if (a == "--fonts=editable") font_mode = folio::FontEmbedMode::Editable;
+            else if (a == "--fonts=full") font_mode = folio::FontEmbedMode::Full;
+            else pos.push_back(a);
+        }
+        if (pos.size() < 2) { print_usage(); return 1; }
+        std::ifstream ifs(pos[0], std::ios::binary);
         if (!ifs) {
-            std::cerr << "Error: failed to open " << argv[2] << "\n";
+            std::cerr << "Error: failed to open " << pos[0] << "\n";
             return 1;
         }
         std::ostringstream ss;
         ss << ifs.rdbuf();
         folio::MarkdownOptions opts;
         opts.created = now_utc_iso();
-        if (argc >= 5) opts.author = argv[4];
+        if (pos.size() >= 3) opts.author = pos[2];
         auto doc = folio::compile_markdown(ss.str(), opts);
-        auto st = doc.save_file(argv[3]);
+        doc.font_embed_mode = font_mode;
+        auto st = doc.save_file(pos[1]);
         if (!st) {
             std::cerr << "Error [" << st.error().code << "]: " << st.error().message << "\n";
             return 1;
         }
-        std::cout << "Built " << argv[3] << " (" << doc.pages.size() << " page(s), "
-                  << doc.index.nodes.size() << " indexed node(s))\n"
+        std::cout << "Built " << pos[1] << " (" << doc.pages.size() << " page(s), "
+                  << doc.index.nodes.size() << " indexed node(s), fonts="
+                  << (doc.manifest.font_embedding ? *doc.manifest.font_embedding : "subset") << ")\n"
                   << "  integrity sha256: " << doc.integrity_sha256 << "\n";
         return 0;
     }
@@ -261,6 +274,7 @@ int main(int argc, char** argv) {
                 }
                 sig_arr.emplace_back(std::move(so));
             }
+            o["font_embedding"] = d.manifest.font_embedding ? *d.manifest.font_embedding : std::string("subset");
             o["signatures"] = std::move(sig_arr);
             std::cout << folio::JsonValue(std::move(o)).dump_canonical() << "\n";
             return 0;
@@ -271,6 +285,8 @@ int main(int argc, char** argv) {
                   << "Origin:      " << d.manifest.origin << "\n"
                   << "Generator:   " << d.manifest.generator << "\n"
                   << "Color Space: " << d.manifest.color_space << "\n"
+                  << "Fonts:       " << d.manifest.fonts.size() << " ("
+                  << (d.manifest.font_embedding ? *d.manifest.font_embedding : "subset") << ")\n"
                   << "Pages:       " << d.manifest.pages.size() << "\n"
                   << "Assets:      " << d.assets.size() << "\n"
                   << "Nodes:       " << d.index.nodes.size() << " indexed\n"

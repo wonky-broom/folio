@@ -466,6 +466,41 @@ void test_nfc_and_binary_asset_guards() {
           "redact_rect() output passes full v1.0 parity & conformance validation");
 }
 
+void test_font_embed_modes() {
+    auto doc_sub = Document::create_demo();
+    doc_sub.font_embed_mode = FontEmbedMode::Subset;
+    auto b_sub = doc_sub.save_bytes();
+    check(b_sub.ok(), "FontEmbedMode::Subset saves cleanly");
+
+    auto doc_ed = Document::create_demo();
+    doc_ed.font_embed_mode = FontEmbedMode::Editable;
+    auto b_ed = doc_ed.save_bytes();
+    check(b_ed.ok(), "FontEmbedMode::Editable saves cleanly");
+
+    auto doc_full = Document::create_demo();
+    size_t orig_body_sz = doc_full.assets.at(doc_full.manifest.fonts.at("f_body").asset).size();
+    doc_full.font_embed_mode = FontEmbedMode::Full;
+    auto b_full = doc_full.save_bytes();
+    check(b_full.ok(), "FontEmbedMode::Full saves cleanly");
+
+    check(b_sub.value().size() < b_ed.value().size() && b_ed.value().size() < b_full.value().size(),
+          "FontEmbedMode archive sizes strictly increase: Subset < Editable < Full");
+
+    auto loaded_ed = Document::load_bytes(b_ed.value().data(), b_ed.value().size());
+    check(loaded_ed.ok() && loaded_ed.value().font_embed_mode == FontEmbedMode::Editable &&
+              loaded_ed.value().manifest.font_embedding == std::optional<std::string>("editable"),
+          "FontEmbedMode::Editable round-trips manifest.font_embedding");
+
+    auto loaded_full = Document::load_bytes(b_full.value().data(), b_full.value().size());
+    check(loaded_full.ok() && loaded_full.value().font_embed_mode == FontEmbedMode::Full &&
+              loaded_full.value().assets.at(loaded_full.value().manifest.fonts.at("f_body").asset).size() == orig_body_sz,
+          "FontEmbedMode::Full preserves complete untouched TrueType font bytes");
+
+    check(Document::validate_bytes(b_ed.value().data(), b_ed.value().size()).valid() &&
+              Document::validate_bytes(b_full.value().data(), b_full.value().size()).valid(),
+          "Editable and Full font-embedded archives pass v1.0 conformance validation");
+}
+
 }  // namespace
 
 int main() {
@@ -481,6 +516,7 @@ int main() {
     test_encryption_envelope();
     test_forms_and_formulas();
     test_nfc_and_binary_asset_guards();
+    test_font_embed_modes();
 
     std::cout << "All " << g_passed << " Folio v1.0 conformance checks PASSED!\n";
     return 0;

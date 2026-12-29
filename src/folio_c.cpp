@@ -170,6 +170,13 @@ void folio_builder_set_lifecycle(FolioBuilder* b,
     if (supersedes && supersedes[0]) b->doc.manifest.supersedes = supersedes;
 }
 
+void folio_builder_set_font_embed_mode(FolioBuilder* b, int mode) {
+    if (!b) return;
+    if (mode == FOLIO_FONT_EMBED_EDITABLE) b->doc.font_embed_mode = folio::FontEmbedMode::Editable;
+    else if (mode == FOLIO_FONT_EMBED_FULL) b->doc.font_embed_mode = folio::FontEmbedMode::Full;
+    else b->doc.font_embed_mode = folio::FontEmbedMode::Subset;
+}
+
 int folio_extract_source_or_markdown(const char* folio_path,
                                      char** out_utf8,
                                      size_t* out_len,

@@ -51,6 +51,12 @@ struct Status {
     }
 };
 
+enum class FontEmbedMode {
+    Subset = 0,    // Archival: only glyphs actually present in pages/*.fpg (smallest file)
+    Editable = 1,  // Review/Forms: document glyphs + printable ASCII, Latin-1 & business punctuation
+    Full = 2,      // Master/Advanced: complete untouched TrueType font bytes
+};
+
 struct FontDescriptor {
     std::string asset;
     std::string family;
@@ -83,6 +89,7 @@ struct Manifest {
     std::optional<std::string> status;      // draft | review | approved | superseded
     std::optional<std::string> revision;    // e.g. "2.1"
     std::optional<std::string> supersedes;
+    std::optional<std::string> font_embedding; // subset | editable | full
     std::vector<std::string> attachments;   // Binder / Portfolio child .folio paths
     std::map<std::string, FontDescriptor> fonts;
     std::vector<PageDescriptor> pages;

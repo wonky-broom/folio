@@ -51,6 +51,15 @@ void folio_builder_set_lifecycle(FolioBuilder* b,
                                  const char* revision,
                                  const char* supersedes);
 
+// Font embedding mode on save:
+//   0 = Subset (archival, only glyphs used on pages — smallest)
+//   1 = Editable (document glyphs + printable ASCII/Latin-1 & punctuation — forms/review)
+//   2 = Full (complete untouched TrueType font bytes — advanced/master)
+#define FOLIO_FONT_EMBED_SUBSET   0
+#define FOLIO_FONT_EMBED_EDITABLE 1
+#define FOLIO_FONT_EMBED_FULL     2
+void folio_builder_set_font_embed_mode(FolioBuilder* b, int mode);
+
 // Open a .folio archive and extract either embedded data/source.md (*out_from_source=1)
 // or semantic.json Markdown (*out_from_source=0). Caller must free(*out_utf8).
 // Returns 1 on success, 0 on error.

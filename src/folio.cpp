@@ -137,6 +137,7 @@ JsonValue manifest_to_json(const Manifest& m) {
     if (m.status) o["status"] = *m.status;
     if (m.revision) o["revision"] = *m.revision;
     if (m.supersedes) o["supersedes"] = *m.supersedes;
+    if (m.font_embedding) o["font_embedding"] = *m.font_embedding;
     if (!m.attachments.empty()) {
         JsonValue::Array arr;
         for (const auto& a : m.attachments) arr.emplace_back(a);
@@ -197,6 +198,7 @@ Result<Manifest> manifest_from_json(const JsonValue& j) {
     if (const auto* v = j.get("status"); v && v->is_string()) m.status = v->as_string();
     if (const auto* v = j.get("revision"); v && v->is_string()) m.revision = v->as_string();
     if (const auto* v = j.get("supersedes"); v && v->is_string()) m.supersedes = v->as_string();
+    if (const auto* v = j.get("font_embedding"); v && v->is_string()) m.font_embedding = v->as_string();
     if (const auto* v = j.get("attachments"); v && v->is_array()) {
         for (const auto& a : v->as_array()) {
             if (a.is_string()) m.attachments.push_back(a.as_string());
@@ -443,13 +445,39 @@ void collect_utf8_codepoints(std::string_view s, std::set<uint32_t>& out) {
     }
 }
 
+void add_editable_latin_codepoints(std::set<uint32_t>& cps) {
+    for (uint32_t cp = 0x20; cp <= 0x7E; ++cp) cps.insert(cp);   // Printable ASCII
+    for (uint32_t cp = 0xA0; cp <= 0xFF; ++cp) cps.insert(cp);   // Latin-1 Supplement (currency, accents, signs)
+    static constexpr uint32_t kExtra[] = {
+        0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D,  // en/em dash, smart quotes
+        0x2022, 0x2026, 0x20AC, 0x2122                   // bullet, ellipsis, Euro, TM
+    };
+    for (uint32_t cp : kExtra) cps.insert(cp);
+}
+
 void subset_embedded_fonts(Document& doc) {
     if (!doc.signatures.empty()) return;  // Never mutate assets on already-signed documents
+
+    if (doc.font_embed_mode == FontEmbedMode::Full) {
+        doc.manifest.font_embedding = "full";
+        return;  // Keep every registered font asset completely intact
+    }
+
+    const bool editable = (doc.font_embed_mode == FontEmbedMode::Editable);
+    doc.manifest.font_embedding = editable ? "editable" : "subset";
 
     // Map each font asset path -> union of codepoints used by all font_ids sharing that asset
     std::map<std::string, std::set<uint32_t>> asset_cps;
     std::set<std::string> asset_uses_raw_gids;
     std::set<std::string> used_font_ids;
+
+    if (editable) {
+        // Keep all registered font weights/styles available for future edits & form filling
+        for (const auto& [fid, fd] : doc.manifest.fonts) {
+            used_font_ids.insert(fid);
+            add_editable_latin_codepoints(asset_cps[fd.asset]);
+        }
+    }
 
     for (const auto& pg : doc.pages) {
         std::string cur_font;
@@ -559,6 +587,11 @@ Result<Document> Document::load_bytes(const uint8_t* data, size_t len, const Zip
     doc.manifest = std::move(m_res.value());
     doc.semantic = std::move(s_res.value());
     doc.index = std::move(i_res.value());
+    if (doc.manifest.font_embedding) {
+        if (*doc.manifest.font_embedding == "full") doc.font_embed_mode = FontEmbedMode::Full;
+        else if (*doc.manifest.font_embedding == "editable") doc.font_embed_mode = FontEmbedMode::Editable;
+        else doc.font_embed_mode = FontEmbedMode::Subset;
+    }
 
     if (zip.has_entry("forms.json")) {
         auto fj = read_json("forms.json");

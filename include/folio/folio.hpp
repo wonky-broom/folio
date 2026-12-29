@@ -38,6 +38,7 @@ public:
     std::map<std::string, std::string> signatures;                 // "signatures/<name>" -> raw JSON
     std::map<std::string, std::string> overlays;                   // "overlays/<name>" -> raw JSON
     std::string integrity_sha256;                                  // SHA-256 of canonical integrity.json
+    FontEmbedMode font_embed_mode = FontEmbedMode::Subset;         // Font embedding policy on save()
 
     // Load & strictly parse a .folio archive
     static Result<Document> load_bytes(const uint8_t* data, size_t len, const ZipLimits& limits = {});
