@@ -81,6 +81,8 @@ struct SignatureRecord {
     std::string signer;
     std::vector<std::string> cert_chain_b64;    // Optional DER X.509 certificate chain (base64)
     std::optional<std::string> timestamp_token_b64;  // Optional RFC 3161 Time-Stamp Token (base64)
+    std::optional<std::string> revocation_data_b64;  // Optional OCSP/CRL LTV snapshot (base64)
+    std::vector<int> scope_pages;               // Empty = "document"; non-empty = {"pages": [...]}
 
     static Result<SignatureRecord> parse_json(std::string_view json_text);
     std::string to_canonical_json() const;

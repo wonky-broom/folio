@@ -353,10 +353,14 @@ void test_nfc_and_binary_asset_guards() {
     sr.signer = "Legal Signer";
     sr.cert_chain_b64 = {"MIIB...", "MIIC..."};
     sr.timestamp_token_b64 = "MIID...";
+    sr.revocation_data_b64 = "MIIE...";
+    sr.scope_pages = {1, 2};
     auto sr2 = SignatureRecord::parse_json(sr.to_canonical_json());
     check(sr2.ok() && sr2.value().cert_chain_b64.size() == 2 &&
-              sr2.value().timestamp_token_b64 == "MIID...",
-          "SignatureRecord preserves optional cert_chain & RFC 3161 timestamp_token");
+              sr2.value().timestamp_token_b64 == "MIID..." &&
+              sr2.value().revocation_data_b64 == "MIIE..." &&
+              sr2.value().scope_pages == std::vector<int>({1, 2}),
+          "SignatureRecord preserves optional cert_chain, RFC 3161 timestamp, LTV revocation_data & page scope");
 
     // Commercial print lossless .cmyk raster asset validation & rendering
     auto doc4 = Document::create_demo();
@@ -384,23 +388,65 @@ void test_nfc_and_binary_asset_guards() {
           "forward-compat: rejects breaking 2.0 major revision");
 
     // Layers (#layer), CAD page scale, lifecycle status/revision, and Binder attachments
+    auto child_doc = Document::create_demo();
+    auto child_kp = Ed25519KeyPair::generate();
+    check(child_kp.ok(), "generate child binder keypair");
+    Ed25519Signer child_signer(child_kp.value());
+    check(child_doc.sign(child_signer, "Child Signer", "2026-12-29T00:00:00Z", "01-child").ok(),
+          "sign child binder document");
+    auto child_bytes = child_doc.save_bytes();
+    check(child_bytes.ok(), "save signed child binder document");
+
     auto doc_cad = Document::create_demo();
     doc_cad.manifest.status = "approved";
     doc_cad.manifest.revision = "Rev C";
     doc_cad.manifest.attachments = {"attachments/sub.folio"};
+    doc_cad.attachments["attachments/sub.folio"] = child_bytes.value();
     doc_cad.manifest.pages[0].scale = 50.0;
     doc_cad.pages[0].ops.insert(doc_cad.pages[0].ops.begin(),
                                 FpgOp{FpgOpKind::Layer, 0, "structural", "", {}, {}});
+    // Add an electrical layer rectangle to test layer visibility filtering
+    doc_cad.pages[0].ops.push_back(FpgOp{FpgOpKind::Layer, 0, "electrical", "", {}, {}});
+    doc_cad.pages[0].ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "bg", "", {}, {}});
+    doc_cad.pages[0].ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {1.0, 0.0, 0.0, 1.0}, {}});
+    doc_cad.pages[0].ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
+    doc_cad.pages[0].ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "", {5.0, 5.0, 20.0, 20.0}, {}});
+    doc_cad.pages[0].ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
+
     auto cad_bytes = doc_cad.save_bytes();
-    check(cad_bytes.ok(), "CAD/lifecycle document saves cleanly");
+    check(cad_bytes.ok(), "CAD/lifecycle binder document saves cleanly");
+    check(Document::validate_bytes(cad_bytes.value().data(), cad_bytes.value().size()).valid(),
+          "Binder document + signed child .folio passes full recursive validation");
     auto cad_loaded = Document::load_bytes(cad_bytes.value().data(), cad_bytes.value().size());
     check(cad_loaded.ok() && cad_loaded.value().manifest.status == "approved" &&
               cad_loaded.value().manifest.revision == "Rev C" &&
               cad_loaded.value().manifest.pages[0].scale == 50.0 &&
               cad_loaded.value().manifest.attachments.size() == 1 &&
+              cad_loaded.value().attachments.count("attachments/sub.folio") == 1 &&
               cad_loaded.value().pages[0].ops[0].kind == FpgOpKind::Layer &&
               cad_loaded.value().pages[0].ops[0].str_arg == "structural",
           "round-trips #layer, page scale, lifecycle status/revision, and binder attachments");
+
+    // Missing binder attachment is rejected
+    auto bad_binder = doc_cad;
+    bad_binder.attachments.clear();
+    check(has_issue_code(bad_binder.validate(), "ATTACHMENT_MISSING"),
+          "validator rejects missing declared binder attachment");
+
+    // Layer visibility filtering in render_page()
+    auto img_all = render_page(doc_cad, 0, 72.0);
+    auto img_no_elec = render_page(doc_cad, 0, 72.0, {"electrical"});
+    check(img_all.ok() && img_no_elec.ok() && img_all.value().rgba != img_no_elec.value().rgba,
+          "render_page() respects hidden_layers filter for #layer directives");
+
+    // Destructive redaction helper purges text from semantic.json & .fpg and validates cleanly
+    auto doc_red = Document::create_demo();
+    check(doc_red.redact_node("n2").ok(), "redact_node() succeeds on target node");
+    check(doc_red.extract_text().find("self-contained") == std::string::npos,
+          "redact_node() destructively purges redacted text from semantic.json");
+    auto red_bytes = doc_red.save_bytes();
+    check(red_bytes.ok() && Document::validate_bytes(red_bytes.value().data(), red_bytes.value().size()).valid(),
+          "destructively redacted document validates cleanly");
 }
 
 }  // namespace

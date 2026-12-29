@@ -140,6 +140,16 @@ Result<SignatureRecord> SignatureRecord::parse_json(std::string_view json_text) 
     if (const auto* ts = j.value().get("timestamp_token"); ts && ts->is_string() && !ts->as_string().empty()) {
         r.timestamp_token_b64 = ts->as_string();
     }
+    if (const auto* rv = j.value().get("revocation_data"); rv && rv->is_string() && !rv->as_string().empty()) {
+        r.revocation_data_b64 = rv->as_string();
+    }
+    if (const auto* sc = j.value().get("scope"); sc && sc->is_object()) {
+        if (const auto* pgs = sc->get("pages"); pgs && pgs->is_array()) {
+            for (const auto& p : pgs->as_array()) {
+                if (p.is_number() && p.as_int() >= 1) r.scope_pages.push_back(p.as_int());
+            }
+        }
+    }
     return Result<SignatureRecord>::success(std::move(r));
 }
 
@@ -154,6 +164,18 @@ std::string SignatureRecord::to_canonical_json() const {
     o["created"] = created;
     o["integrity_sha256"] = integrity_sha256;
     o["public_key"] = public_key_b64;
+    if (revocation_data_b64 && !revocation_data_b64->empty()) {
+        o["revocation_data"] = *revocation_data_b64;
+    }
+    if (!scope_pages.empty()) {
+        JsonValue::Object sc;
+        JsonValue::Array arr;
+        for (int p : scope_pages) arr.emplace_back(p);
+        sc["pages"] = std::move(arr);
+        o["scope"] = std::move(sc);
+    } else {
+        o["scope"] = std::string("document");
+    }
     o["signature"] = signature_b64;
     o["signer"] = signer;
     if (timestamp_token_b64 && !timestamp_token_b64->empty()) {

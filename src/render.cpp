@@ -383,7 +383,10 @@ Status ImageBuffer::save_png(const std::string& path) const {
     return Status::success();
 }
 
-Result<ImageBuffer> render_page(const Document& doc, size_t page_index, double dpi) {
+Result<ImageBuffer> render_page(const Document& doc,
+                                size_t page_index,
+                                double dpi,
+                                const std::set<std::string>& hidden_layers) {
     if (page_index >= doc.pages.size() || page_index >= doc.manifest.pages.size()) {
         return Result<ImageBuffer>::failure("RENDER_PAGE", "Page index out of range");
     }
@@ -442,8 +445,16 @@ Result<ImageBuffer> render_page(const Document& doc, size_t page_index, double d
         stbtt_FreeBitmap(bmp, nullptr);
     };
 
+    std::string cur_layer = "default";
+    auto layer_visible = [&]() -> bool {
+        return hidden_layers.empty() || hidden_layers.count(cur_layer) == 0;
+    };
+
     for (const auto& op : page.ops) {
         switch (op.kind) {
+            case FpgOpKind::Layer:
+                cur_layer = op.str_arg.empty() ? "default" : op.str_arg;
+                break;
             case FpgOpKind::Save:
                 if (int(stack.size()) < kMaxGraphicsDepth) stack.push_back(st);
                 break;
@@ -527,14 +538,15 @@ Result<ImageBuffer> render_page(const Document& doc, size_t page_index, double d
                 break;
             }
             case FpgOpKind::DoFill:
-                fill_subpaths(img, path, st.clip, st.fill, st.alpha, false);
+                if (layer_visible()) fill_subpaths(img, path, st.clip, st.fill, st.alpha, false);
                 path.clear();
                 break;
             case FpgOpKind::DoFillEo:
-                fill_subpaths(img, path, st.clip, st.fill, st.alpha, true);
+                if (layer_visible()) fill_subpaths(img, path, st.clip, st.fill, st.alpha, true);
                 path.clear();
                 break;
             case FpgOpKind::DoStroke: {
+                if (!layer_visible()) { path.clear(); break; }
                 double sc = st.mtx.scale_avg();
                 double lw_px = st.lw_mm * sc;
                 std::vector<double> dash_px;
@@ -574,6 +586,7 @@ Result<ImageBuffer> render_page(const Document& doc, size_t page_index, double d
                 st.font_size_mm = op.nums[0];
                 break;
             case FpgOpKind::Text: {
+                if (!layer_visible()) break;
                 auto fit = font_cache.find(st.font_id);
                 if (fit == font_cache.end() || !fit->second.valid) break;
                 const auto& fi = fit->second.info;
@@ -597,6 +610,7 @@ Result<ImageBuffer> render_page(const Document& doc, size_t page_index, double d
                 break;
             }
             case FpgOpKind::Glyphs: {
+                if (!layer_visible()) break;
                 auto fit = font_cache.find(st.font_id);
                 if (fit == font_cache.end() || !fit->second.valid) break;
                 const auto& fi = fit->second.info;
@@ -611,6 +625,7 @@ Result<ImageBuffer> render_page(const Document& doc, size_t page_index, double d
                 break;
             }
             case FpgOpKind::Image: {
+                if (!layer_visible()) break;
                 auto ait = doc.assets.find(op.str_arg);
                 if (ait == doc.assets.end()) break;
                 Vec2 p0 = st.mtx.apply(op.nums[0], op.nums[1]);

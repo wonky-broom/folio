@@ -34,6 +34,7 @@ public:
     std::vector<FpgPage> pages;                                    // 1:1 with manifest.pages
     std::map<std::string, std::vector<uint8_t>> assets;            // "assets/sha256/<hex>.<ext>" -> bytes
     std::map<std::string, std::vector<uint8_t>> data_files;        // "data/<name>" -> bytes
+    std::map<std::string, std::vector<uint8_t>> attachments;       // "attachments/<id>.folio" -> child .folio bytes
     std::map<std::string, std::string> signatures;                 // "signatures/<name>" -> raw JSON
     std::map<std::string, std::string> overlays;                   // "overlays/<name>" -> raw JSON
     std::string integrity_sha256;                                  // SHA-256 of canonical integrity.json
@@ -44,6 +45,10 @@ public:
 
     // Add a content-addressed asset under assets/sha256/<sha256>.<ext> and return its archive path
     std::string add_asset(const std::string& ext, std::vector<uint8_t> bytes);
+
+    // Destructively redact a semantic node across pages/*.fpg, semantic.json, and index.json
+    // (Spec Section 10.2). Clears existing signatures so the document must be re-signed.
+    Status redact_node(const std::string& node_id);
 
     // Build canonical integrity.json and serialize to ISO/IEC 21320-1 .folio ZIP
     Result<std::vector<uint8_t>> save_bytes();

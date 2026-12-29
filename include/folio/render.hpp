@@ -3,6 +3,7 @@
 #include "folio/folio.hpp"
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -19,7 +20,11 @@ struct ImageBuffer {
 // Rasterize a single 0-indexed page of a Folio Document to an RGBA8 framebuffer at the given DPI.
 // Uses opaque white paper canvas, premultiplied sRGB source-over compositing,
 // unhinted OpenType/TrueType outline text, 2D vector paths, and embedded PNG/JPEG images.
-Result<ImageBuffer> render_page(const Document& doc, size_t page_index, double dpi = 150.0);
+// Optional hidden_layers omits drawing operations belonging to those #layer names.
+Result<ImageBuffer> render_page(const Document& doc,
+                                size_t page_index,
+                                double dpi = 150.0,
+                                const std::set<std::string>& hidden_layers = {});
 
 // Export all pages of a Folio Document as a PWG 5102.4 Raster stream ("RaS2")
 // ready for driverless IPP Everywhere / AirPrint / CUPS printing.

@@ -581,6 +581,8 @@ Result<Document> Document::load_bytes(const uint8_t* data, size_t len, const Zip
             doc.assets[name] = entry.data;
         } else if (name.starts_with("data/")) {
             doc.data_files[name] = entry.data;
+        } else if (name.starts_with("attachments/")) {
+            doc.attachments[name] = entry.data;
         } else if (name.starts_with("signatures/")) {
             doc.signatures[name] = std::string(entry.data.begin(), entry.data.end());
         } else if (name.starts_with("overlays/")) {
@@ -643,6 +645,9 @@ Result<std::vector<uint8_t>> Document::save_bytes() {
     }
     for (const auto& [path, bytes] : data_files) {
         zip.set_entry(path, bytes, true);
+    }
+    for (const auto& [path, bytes] : attachments) {
+        zip.set_entry(path, bytes, false);  // Child .folio is already a ZIP archive
     }
     for (const auto& [path, ov] : overlays) {
         zip.set_entry(path, ov, true);
@@ -857,7 +862,75 @@ ValidationReport Document::validate() const {
         }
     }
 
+    // Binder / Portfolio mode: validate declared attachments/*.folio
+    for (const auto& att_path : manifest.attachments) {
+        if (!att_path.starts_with("attachments/") || !att_path.ends_with(".folio")) {
+            report.add_error("ATTACHMENT_PATH", "Attachment must be attachments/<id>.folio: " + att_path);
+            continue;
+        }
+        auto ait = attachments.find(att_path);
+        if (ait == attachments.end()) {
+            report.add_error("ATTACHMENT_MISSING", "Manifest references missing attachment: " + att_path);
+            continue;
+        }
+        auto child_rep = Document::validate_bytes(ait->second.data(), ait->second.size());
+        if (!child_rep.valid()) {
+            report.add_error("ATTACHMENT_INVALID", "Embedded child .folio failed validation: " + att_path);
+        }
+    }
+
     return report;
+}
+
+namespace {
+bool redact_semantic_node(SemanticNode& n, const std::string& target_id) {
+    if (n.id == target_id) {
+        n.text.reset();
+        n.latex.reset();
+        if (n.type == "figure") n.alt = "[REDACTED]";
+        return true;
+    }
+    for (auto& c : n.children) {
+        if (redact_semantic_node(c, target_id)) return true;
+    }
+    return false;
+}
+}  // namespace
+
+Status Document::redact_node(const std::string& node_id) {
+    if (!redact_semantic_node(semantic, node_id)) {
+        return Status::failure("REDACT_NODE", "Semantic node not found: " + node_id);
+    }
+    index.nodes.erase(node_id);
+    for (auto& pg : pages) {
+        std::vector<FpgOp> kept;
+        kept.reserve(pg.ops.size());
+        std::string cur_node;
+        bool in_target = false;
+        for (const auto& op : pg.ops) {
+            if (op.kind == FpgOpKind::Node) {
+                cur_node = op.str_arg;
+                in_target = (cur_node == node_id);
+                if (!in_target) kept.push_back(op);
+                continue;
+            }
+            if (op.kind == FpgOpKind::Artifact) {
+                cur_node.clear();
+                in_target = false;
+                kept.push_back(op);
+                continue;
+            }
+            if (in_target && (op.kind == FpgOpKind::Text || op.kind == FpgOpKind::Glyphs ||
+                              op.kind == FpgOpKind::Image || op.kind == FpgOpKind::DoFill ||
+                              op.kind == FpgOpKind::DoFillEo || op.kind == FpgOpKind::DoStroke)) {
+                continue;  // Destructively purge visual marks of redacted node
+            }
+            kept.push_back(op);
+        }
+        pg.ops = std::move(kept);
+    }
+    signatures.clear();  // Redaction produces a new unsigned revision
+    return Status::success();
 }
 
 ValidationReport Document::validate_bytes(const uint8_t* data, size_t len, const ZipLimits& limits) {
