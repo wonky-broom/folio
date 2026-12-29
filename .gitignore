@@ -1,8 +1,7 @@
 # Build artifacts
 build/
 out/
-FolioViewer.app/app
-FolioViewer.app/app.new
+FolioViewer.app/
 *.o
 *.d
 *.a
@@ -15,10 +14,15 @@ __pycache__/
 *.pyc
 .venv/
 
-# Generated test documents & renders
+# Generated test documents, keys & renders
 *.folio
+*.folio.enc
+*.pwg
 *.png
 *.ppm
+*.sk
+*.pk
+*.key
 
 # OS / Editor
 .DS_Store

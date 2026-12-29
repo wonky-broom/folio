@@ -1,40 +1,109 @@
 # Folio (`.folio`)
 
-**An ageless, dual-layer, tamper-evident archival document standard.**
+**An ageless, dual-layer, AI-ready, tamper-evident archival document standard — and its zero-dependency C++20 reference library (`libfolio`).**
 
-Folio is a clean-room replacement for PDF designed for 100-year longevity, zero executable attack surface, pixel-identical printing, and effortless machine/human readability.
+Folio is a clean-room replacement for PDF built for 100-year longevity, zero executable attack surface, pixel-identical printing, native CAD/engineering layers, and effortless human & AI-agent readability.
 
-## Key Properties
-- **Dual-Layer by Mandate:** Every visual mark on a page is bound to a structured UTF-8 semantic tree (`semantic.json`) or explicitly marked decorative (`#artifact`).
-- **Strict Archival ZIP Container:** Inspectable with any standard ZIP tool and text editor a century from now (`STORE` / `DEFLATE`, canonical sorted entries, `mimetype` first).
-- **Terse, Readable Visual Pages (`.fpg`):** Line-oriented UTF-8 2D vector display lists (~22 opcodes) with top-left SI millimeter (`mm`) coordinates.
-- **Zero Executable Code:** No JavaScript, no macros, no external network fetches, no launch actions.
-- **Tamper-Evident & AI-Safe:** Canonical SHA-256 `integrity.json`, detached Ed25519/post-quantum-ready signatures, mandatory provenance (`origin`/`generator`), mandatory spatial node index (`index.json`), and semantic-visual parity + visibility rules that block hidden prompt-injection text.
-- **Tiny Implementation Footprint:** A complete C11 parser, validator, signer, and 2D rasterizer fits in ~3,000–4,500 LOC (compared to 300k–1.5M+ LOC for PDF engines).
+---
+
+## Why Folio?
+
+| Capability | PDF | Folio (`.folio`) |
+|---|---|---|
+| **Container** | Binary xref tables + incremental updates (shadow-attack surface) | Strict ISO/IEC 21320-1 ZIP (`mimetype` first, canonical UTF-8 sorted entries) |
+| **Executable Code** | JavaScript, AcroForm scripts, launch actions | **Zero executable code** — opening a `.folio` is as safe as decoding a PNG |
+| **Text & AI Readiness** | Shattered glyph streams, hidden-text prompt injection | Mandatory `semantic.json` + `index.json` (exact `mm` bboxes) + Unicode NFC parity & anti-hidden-text rules |
+| **Math** | Positioned curves / uneditable glyphs | Native `"math"` nodes with canonical LaTeX source + vector/glyph typesetting |
+| **Signing & Integrity** | Byte-range incremental updates (post-sign spoofing) | Catch-all SHA-256 `integrity.json` + detached Ed25519 (optional X.509, RFC 3161, LTV OCSP/CRL, page scope) |
+| **Multi-Doc Stitching** | Re-writing pages breaks signatures | **Binder mode** (`attachments/*.folio`) bundles independently signed documents untouched |
+| **Engineering / CAD** | Complex OCG trees | Simple `#layer <name>` directives + numeric page `scale` (e.g. `1:50`) + pure SI `mm` units |
+| **Engine Size** | 300k–1.5M+ LOC | **~4,500 LOC** pure C++20, zero external dependencies |
+
+---
 
 ## Specification
-Read the full v1.0 draft specification in [SPEC.md](./SPEC.md).
 
-## Building `libfolio` (Zero External Dependencies, Pure C++20)
+Read the complete v1.0 specification in **[SPEC.md](./SPEC.md)**.
+
+Highlights of Folio v1.0:
+- **Dual-Layer by Mandate:** Every visual mark in `pages/*.fpg` is bound to `#node <id>` in `semantic.json` or explicitly declared `#artifact <role>`.
+- **Catch-All Signing:** `integrity.json` hashes every file in the archive (including `overlays/*` and `attachments/*`), excluding only itself and `signatures/*`.
+- **3-Tier Markup & Mandatory Destructive Redaction:** Live overlays, soft-locked (`"locked": true`) overlays, destructive flatten, and mandatory pixel/text purging on redaction.
+- **Commercial & Driverless Printing:** Pure SI `mm` top-left coordinates, em-height TrueType/OpenType subsetting, lossless `.cmyk` + ICC v2/v4 print rasters, and PWG 5102.4 (`RaS2`) driverless print output.
+- **Forward-Compatible (`1.x`):** Additive minor revisions are accepted by v1.0 readers; breaking changes require a major version bump (`2.0`).
+
+---
+
+## Building `libfolio` & `folio` CLI
+
+Zero external dependencies — requires only a C++20 compiler (`g++` or `clang++`) and `make`:
+
 ```bash
 make all test
 ```
-This builds:
-- `build/libfolio.a` — Complete Folio v1.0 static C++20 library (SHA-256, RFC 8259/8785 JCS JSON, RFC 1951 DEFLATE/INFLATE, ISO/IEC 21320-1 strict ZIP, `.fpg` v1.0 parser/serializer/auditor, pluggable `Signer`/`Verifier` with vendored Cure53-audited **Monocypher 4.0.2** RFC 8032 Ed25519 + Argon2id/XChaCha20-Poly1305 `.folio.enc` wrapper, declarative `forms.json` + pure formula evaluator, Markdown → `.folio` compiler, 2D software rasterizer + PWG 5102.4 print rasterizer, and full Folio v1.0 validator)
-- `build/folio` — Reference CLI (`demo`, `build`, `keygen`, `sign`, `encrypt`, `decrypt`, `validate`, `inspect`, `text`, `md`, `render`, `raster`)
-- `build/test_folio` — Conformance & security test suite (59 checks)
 
-### CLI Examples
+Outputs:
+- `build/libfolio.a` — Complete Folio v1.0 static library (C++20 + C11 ABI in [`include/folio/folio_c.h`](./include/folio/folio_c.h)):
+  - FIPS 180-4 SHA-256 & Base64
+  - Strict RFC 8259 JSON parser (max depth 64) + RFC 8785 JCS canonicalizer
+  - Pure RFC 1951 DEFLATE/INFLATE + strict ISO/IEC 21320-1 ZIP (bomb/traversal/symlink guards)
+  - `.fpg` v1.0 parser, serializer, `#layer` support, and Unicode NFC parity / visibility auditor
+  - Pluggable `Signer`/`Verifier` with vendored Cure53-audited **Monocypher 4.0.2** (RFC 8032 Ed25519 + Argon2id/XChaCha20-Poly1305 `.folio.enc`)
+  - Composite-safe TrueType font subsetter (`glyf`/`loca`)
+  - Pure C++20 LaTeX math typesetter (`\frac`, `\sqrt`, `\int`, `\oint`, `\sum`, `\prod`, scripts, Greek/math symbols)
+  - Declarative `forms.json` + pure non-Turing-complete formula evaluator
+  - 2D software rasterizer (em-height scaling, `#layer` visibility filtering, PNG & PWG 5102.4 `RaS2` export, `.cmyk` decoding)
+- `build/folio` — Reference CLI tool
+- `build/test_folio` — Full v1.0 conformance & security test suite (**78 checks**)
+
+---
+
+## CLI Usage
+
 ```bash
+# Compile Markdown to a self-contained, font-subsetted .folio
 ./build/folio build SPEC.md spec.folio "Folio Working Group"
+
+# Validate structure, SHA-256 integrity, signatures, parity & hidden-text rules
+./build/folio validate spec.folio
+./build/folio validate --json spec.folio
+
+# Inspect metadata, lifecycle, layers, attachments & signatures (human or JSON)
+./build/folio inspect spec.folio
+./build/folio inspect --json spec.folio
+
+# Extract clean semantic text or Markdown (ideal for terminals & AI agents)
+./build/folio text spec.folio
+./build/folio md spec.folio
+
+# Sign with audited Ed25519 & optionally encrypt (.folio.enc)
 ./build/folio keygen author.sk author.pk
 ./build/folio sign spec.folio author.sk "Jane Doe <jane@example.com>" spec-signed.folio
 ./build/folio encrypt spec-signed.folio spec-signed.folio.enc "my-secret-passphrase"
 ./build/folio decrypt spec-signed.folio.enc spec-out.folio "my-secret-passphrase"
-./build/folio validate spec-out.folio
+
+# Render pages to PNG (150 DPI) or PWG 5102.4 print raster (300 DPI)
 ./build/folio render spec-out.folio out/page 150
 ./build/folio raster spec-out.folio out/print.pwg 300
 ```
 
+---
+
+## Repository Layout
+
+```text
+folio/
+├── SPEC.md                 # Folio v1.0 Draft Specification
+├── Makefile                # Zero-dependency C++20 build & test runner
+├── include/folio/          # Public C++20 headers + C API (folio_c.h)
+├── src/                    # libfolio implementation + reference CLI (cli.cpp)
+├── tests/                  # 78-check conformance & security test suite
+├── apps/                   # Reference native viewer (folio_viewer.cpp)
+└── third_party/            # Vendored Monocypher 4.0.2 & stb single-header libs
+```
+
+---
+
 ## License
-To be decided (open specification).
+
+MIT License — see [LICENSE](./LICENSE). The Folio v1.0 specification (`SPEC.md`) is open and free to implement.

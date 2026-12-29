@@ -6,6 +6,7 @@
 #include <ctime>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <string>
 
@@ -17,8 +18,8 @@ void print_usage() {
         << "Usage:\n"
         << "  folio demo <out.folio>                           Create a valid v1.0 demo .folio file\n"
         << "  folio build <in.md> <out.folio> [author]         Compile Markdown into a multi-page .folio\n"
-        << "  folio validate <file.folio>                      Validate ZIP, integrity, signatures, parity & visibility\n"
-        << "  folio inspect <file.folio>                       Display manifest metadata, pages, signatures & SHA-256\n"
+        << "  folio validate [--json] <file.folio>             Validate ZIP, integrity, signatures, parity & visibility\n"
+        << "  folio inspect [--json] <file.folio>              Display manifest metadata, pages, layers, signatures & SHA-256\n"
         << "  folio text <file.folio>                          Extract clean UTF-8 plain text from semantic.json\n"
         << "  folio md <file.folio>                            Extract clean Markdown from semantic.json\n"
         << "  folio keygen <secret.key> <public.key>           Generate an audited Ed25519 signing keypair\n"
@@ -129,12 +130,37 @@ int main(int argc, char** argv) {
     }
 
     if (cmd == "validate") {
-        auto rep = folio::Document::validate_file(argv[2]);
+        bool as_json = false;
+        std::string target;
+        for (int i = 2; i < argc; ++i) {
+            if (std::string(argv[i]) == "--json") as_json = true;
+            else if (target.empty()) target = argv[i];
+        }
+        if (target.empty()) { print_usage(); return 1; }
+        auto rep = folio::Document::validate_file(target);
+        if (as_json) {
+            folio::JsonValue::Object o;
+            o["file"] = target;
+            o["valid"] = rep.valid();
+            folio::JsonValue::Array arr;
+            for (const auto& iss : rep.issues) {
+                folio::JsonValue::Object io;
+                io["code"] = iss.code;
+                io["message"] = iss.message;
+                io["severity"] = (iss.severity == folio::ValidationIssue::Severity::Error)
+                                     ? std::string("error")
+                                     : std::string("warning");
+                arr.emplace_back(std::move(io));
+            }
+            o["issues"] = std::move(arr);
+            std::cout << folio::JsonValue(std::move(o)).dump_canonical() << "\n";
+            return rep.valid() ? 0 : 2;
+        }
         if (rep.valid()) {
-            std::cout << "VALID: " << argv[2] << " conforms to Folio v1.0\n";
+            std::cout << "VALID: " << target << " conforms to Folio v1.0\n";
             return 0;
         }
-        std::cerr << "INVALID: " << argv[2] << " (" << rep.issues.size() << " issue(s))\n";
+        std::cerr << "INVALID: " << target << " (" << rep.issues.size() << " issue(s))\n";
         for (const auto& iss : rep.issues) {
             std::cerr << "  [" << (iss.severity == folio::ValidationIssue::Severity::Error ? "ERROR" : "WARN")
                       << " " << iss.code << "] " << iss.message << "\n";
@@ -143,12 +169,101 @@ int main(int argc, char** argv) {
     }
 
     if (cmd == "inspect") {
-        auto res = folio::Document::load_file(argv[2]);
+        bool as_json = false;
+        std::string target;
+        for (int i = 2; i < argc; ++i) {
+            if (std::string(argv[i]) == "--json") as_json = true;
+            else if (target.empty()) target = argv[i];
+        }
+        if (target.empty()) { print_usage(); return 1; }
+        auto res = folio::Document::load_file(target);
         if (!res) {
-            std::cerr << "Error [" << res.error().code << "]: " << res.error().message << "\n";
+            if (as_json) {
+                folio::JsonValue::Object eo;
+                eo["error"] = res.error().code;
+                eo["message"] = res.error().message;
+                std::cout << folio::JsonValue(std::move(eo)).dump_canonical() << "\n";
+            } else {
+                std::cerr << "Error [" << res.error().code << "]: " << res.error().message << "\n";
+            }
             return 1;
         }
         const auto& d = res.value();
+        std::set<std::string> layers;
+        for (const auto& pg : d.pages) {
+            for (const auto& op : pg.ops) {
+                if (op.kind == folio::FpgOpKind::Layer && !op.str_arg.empty()) layers.insert(op.str_arg);
+            }
+        }
+        if (as_json) {
+            folio::JsonValue::Object o;
+            o["file"] = target;
+            o["title"] = d.manifest.title;
+            o["id"] = d.manifest.id;
+            o["folio"] = d.manifest.folio;
+            o["origin"] = d.manifest.origin;
+            o["generator"] = d.manifest.generator;
+            o["color_space"] = d.manifest.color_space;
+            if (d.manifest.status) o["status"] = *d.manifest.status;
+            if (d.manifest.revision) o["revision"] = *d.manifest.revision;
+            if (d.manifest.supersedes) o["supersedes"] = *d.manifest.supersedes;
+            o["integrity_sha256"] = d.integrity_sha256;
+            o["assets_count"] = int(d.assets.size());
+            o["nodes_count"] = int(d.index.nodes.size());
+            o["form_fields_count"] = int(d.forms ? d.forms->fields.size() : 0);
+
+            folio::JsonValue::Array pg_arr;
+            for (const auto& p : d.manifest.pages) {
+                folio::JsonValue::Object po;
+                po["path"] = p.path;
+                po["width_mm"] = p.width;
+                po["height_mm"] = p.height;
+                if (p.scale) po["scale"] = *p.scale;
+                pg_arr.emplace_back(std::move(po));
+            }
+            o["pages"] = std::move(pg_arr);
+
+            folio::JsonValue::Array lyr_arr;
+            for (const auto& l : layers) lyr_arr.emplace_back(l);
+            o["layers"] = std::move(lyr_arr);
+
+            folio::JsonValue::Array data_arr;
+            for (const auto& [dp, _] : d.data_files) data_arr.emplace_back(dp);
+            o["data_files"] = std::move(data_arr);
+
+            folio::JsonValue::Array ov_arr;
+            for (const auto& [op, _] : d.overlays) ov_arr.emplace_back(op);
+            o["overlays"] = std::move(ov_arr);
+
+            folio::JsonValue::Array att_arr;
+            for (const auto& [ap, _] : d.attachments) att_arr.emplace_back(ap);
+            o["attachments"] = std::move(att_arr);
+
+            folio::JsonValue::Array sig_arr;
+            for (const auto& [name, sig_json] : d.signatures) {
+                auto sr = folio::SignatureRecord::parse_json(sig_json);
+                if (!sr) continue;
+                folio::JsonValue::Object so;
+                so["file"] = name;
+                so["signer"] = sr.value().signer;
+                so["alg"] = sr.value().alg;
+                so["created"] = sr.value().created;
+                so["cert_chain_count"] = int(sr.value().cert_chain_b64.size());
+                so["has_timestamp"] = sr.value().timestamp_token_b64.has_value();
+                so["has_revocation_data"] = sr.value().revocation_data_b64.has_value();
+                if (!sr.value().scope_pages.empty()) {
+                    folio::JsonValue::Array sp;
+                    for (int p : sr.value().scope_pages) sp.emplace_back(p);
+                    so["scope_pages"] = std::move(sp);
+                } else {
+                    so["scope"] = std::string("document");
+                }
+                sig_arr.emplace_back(std::move(so));
+            }
+            o["signatures"] = std::move(sig_arr);
+            std::cout << folio::JsonValue(std::move(o)).dump_canonical() << "\n";
+            return 0;
+        }
         std::cout << "Title:       " << d.manifest.title << "\n"
                   << "ID:          " << d.manifest.id << "\n"
                   << "Folio:       v" << d.manifest.folio << "\n"
@@ -160,6 +275,7 @@ int main(int argc, char** argv) {
                   << "Nodes:       " << d.index.nodes.size() << " indexed\n"
                   << "Signatures:  " << d.signatures.size() << "\n"
                   << "Overlays:    " << d.overlays.size() << "\n"
+                  << "Attachments: " << d.attachments.size() << "\n"
                   << "Integrity:   sha256:" << d.integrity_sha256 << "\n";
         for (const auto& [name, sig_json] : d.signatures) {
             auto sr = folio::SignatureRecord::parse_json(sig_json);
