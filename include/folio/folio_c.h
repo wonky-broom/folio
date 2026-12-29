@@ -95,6 +95,8 @@ void folio_builder_add_index(FolioBuilder* b,
 
 void folio_page_artifact(FolioBuilder* b, int page_idx, const char* role);
 void folio_page_node(FolioBuilder* b, int page_idx, const char* node_id);
+void folio_page_layer(FolioBuilder* b, int page_idx, const char* layer_name);
+void folio_page_set_scale(FolioBuilder* b, int page_idx, double scale);
 void folio_page_fill_rect(FolioBuilder* b, int page_idx,
                           double x, double y, double w, double h,
                           double r, double g, double bl, double a);
