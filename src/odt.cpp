@@ -904,6 +904,7 @@ struct OdtLayout {
     double content_w = 170.0;
     int next_id = 1;
     bool in_floating_frame = false;
+    bool in_toc = false;
 
     // Multi-column section layout state
     int col_count = 1;
@@ -1437,6 +1438,69 @@ struct OdtLayout {
 
         double indent = (list_depth > 0) ? (5.5 * double(list_depth)) : std::min(rs.margin_left_mm, box_w * 0.4);
         double max_w = std::max(20.0, box_w - indent);
+
+        // Publication-grade TOC entry: left-aligned title, subtle dotted leader (#artifact), right-aligned page number
+        if (in_toc && allow_paginate && ch.tag == "p") {
+            size_t tab_idx = runs.size();
+            for (size_t ri = 0; ri < runs.size(); ++ri) {
+                if (runs[ri].is_tab) { tab_idx = ri; break; }
+            }
+            if (tab_idx < runs.size()) {
+                std::vector<InlineRun> left_runs(runs.begin(), runs.begin() + tab_idx);
+                std::vector<InlineRun> right_runs(runs.begin() + tab_idx + 1, runs.end());
+                std::string left_txt = runs_to_plain(left_runs);
+                std::string right_txt = runs_to_plain(right_runs);
+                if (!left_txt.empty() && !right_txt.empty()) {
+                    double fsz = std::clamp(rs.font_size_mm, 2.8, 5.0);
+                    double line_h = fsz * 1.55;
+                    cur_y = y;
+                    ensure_space(line_h);
+                    y = cur_y;
+                    double lx = active_col_x() + indent;
+                    double col_r = active_col_x() + box_w;
+                    std::string fid = (indent < 1.0) ? "f_bold" : "f_body";
+                    double num_w = metrics.measure_mm("f_body", fsz, right_txt);
+                    double sp_w = metrics.measure_mm("f_body", fsz, " ");
+                    double max_title_w = std::max(20.0, (col_r - lx) - num_w - 8.0);
+                    double title_w = metrics.measure_mm(fid, fsz, left_txt);
+                    double title_fsz = (title_w > max_title_w && title_w > 0.0)
+                                           ? std::max(kMinVisibleFontMm + 0.3, fsz * (max_title_w / title_w))
+                                           : fsz;
+                    title_w = metrics.measure_mm(fid, title_fsz, left_txt);
+
+                    auto& pg = doc.pages.back();
+                    double base_y = y + fsz;
+                    // Title (#node)
+                    pg.ops.push_back(FpgOp{FpgOpKind::Node, 0, nid, "", {}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::Font, 0, fid, "", {title_fsz}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.10, 0.12, 0.16, 1.0}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", left_txt, {lx, base_y}, {}});
+
+                    // Subtle dotted leader (#artifact rule — excluded from semantic text parity)
+                    double dot_x0 = lx + title_w + 2.5;
+                    double dot_x1 = col_r - num_w - 2.5;
+                    if (dot_x1 > dot_x0 + 3.0) {
+                        pg.ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "rule", "", {}, {}});
+                        pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.62, 0.65, 0.70, 1.0}, {}});
+                        for (double dx = dot_x0; dx < dot_x1; dx += 2.2) {
+                            pg.ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
+                            pg.ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "", {dx, base_y - 0.55, 0.45, 0.45}, {}});
+                            pg.ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
+                        }
+                    }
+
+                    // Right-aligned page number (#node, leading space preserves semantic parity)
+                    pg.ops.push_back(FpgOp{FpgOpKind::Node, 0, nid, "", {}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_body", "", {fsz}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.22, 0.25, 0.30, 1.0}, {}});
+                    pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", " " + right_txt, {col_r - num_w - sp_w, base_y}, {}});
+
+                    doc.index.nodes[nid].push_back(NodeSpan{cur_page, lx, y, col_r - lx, line_h});
+                    return y + line_h + 0.8;
+                }
+            }
+        }
+
         auto lines = wrap_runs(runs, metrics, max_w);
         if (rs.margin_top_mm > 0.0 && y > cur_geom.margin_t_mm + 2.0) {
             y += std::min(rs.margin_top_mm, 8.0);
@@ -1789,8 +1853,13 @@ struct OdtLayout {
                 } else {
                     process_block_children(ch, list_depth);
                 }
-            } else if (ch.tag == "table-of-content" || ch.tag == "index-body" || ch.tag == "index-title") {
+            } else if (ch.tag == "table-of-content" || ch.tag == "index-title") {
                 process_block_children(ch, list_depth);
+            } else if (ch.tag == "index-body") {
+                bool prev_toc = in_toc;
+                in_toc = true;
+                process_block_children(ch, list_depth);
+                in_toc = prev_toc;
             }
         }
     }
