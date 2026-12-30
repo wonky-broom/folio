@@ -1144,7 +1144,10 @@ struct OdtLayout {
     }
 
     double draw_image_in_box(const std::string& href, double w_mm, double h_mm, const std::string& alt,
-                             double box_x, double box_y, double box_w, bool allow_paginate) {
+                             double box_x, double box_y, double box_w, bool allow_paginate,
+                             const std::string& align = "center",
+                             std::optional<double> abs_x = std::nullopt,
+                             std::optional<double> abs_y = std::nullopt) {
         int iw = 0, ih = 0;
         std::string ap = embed_odt_image(href, &iw, &ih);
         if (ap.empty()) return box_y;
@@ -1152,9 +1155,12 @@ struct OdtLayout {
         if (h_mm <= 0.0 && ih > 0) h_mm = double(ih) * (25.4 / 96.0);
         if (w_mm <= 0.0) w_mm = 60.0;
         if (h_mm <= 0.0) h_mm = 40.0;
-        double max_h = std::max(40.0, cur_geom.h_mm - cur_geom.margin_t_mm - cur_geom.margin_b_mm - 12.0);
-        if (w_mm > box_w) {
-            double sc = box_w / w_mm;
+
+        double max_w = abs_x ? std::max(20.0, cur_geom.w_mm - *abs_x) : box_w;
+        double max_h = std::max(40.0, cur_geom.h_mm - 12.0);
+        if (!abs_y) max_h = std::max(40.0, cur_geom.h_mm - cur_geom.margin_t_mm - cur_geom.margin_b_mm - 12.0);
+        if (w_mm > max_w) {
+            double sc = max_w / w_mm;
             w_mm *= sc;
             h_mm *= sc;
         }
@@ -1163,10 +1169,11 @@ struct OdtLayout {
             w_mm *= sc;
             h_mm *= sc;
         }
-        if (allow_paginate) {
+        double iy = abs_y ? std::max(0.0, *abs_y) : box_y;
+        if (allow_paginate && !abs_y) {
             cur_y = box_y;
             ensure_space(h_mm + 4.0);
-            box_y = cur_y;
+            iy = cur_y;
         }
         std::string nid = gen_id();
         SemanticNode fig;
@@ -1175,12 +1182,92 @@ struct OdtLayout {
         fig.alt = alt.empty() ? "Embedded image" : alt;
         doc.semantic.children.push_back(std::move(fig));
 
-        double ix = box_x + (box_w - w_mm) * 0.5;
+        double ix = box_x;
+        if (abs_x) {
+            ix = std::clamp(*abs_x, 0.0, std::max(0.0, cur_geom.w_mm - w_mm));
+        } else if (align == "center" && w_mm < box_w) {
+            ix = box_x + (box_w - w_mm) * 0.5;
+        } else if (align == "right" && w_mm < box_w) {
+            ix = box_x + (box_w - w_mm);
+        }
         auto& pg = doc.pages.back();
         pg.ops.push_back(FpgOp{FpgOpKind::Node, 0, nid, "", {}, {}});
-        pg.ops.push_back(FpgOp{FpgOpKind::Image, 0, ap, "", {ix, box_y, w_mm, h_mm}, {}});
-        doc.index.nodes[nid].push_back(NodeSpan{cur_page, ix, box_y, w_mm, h_mm});
-        return box_y + h_mm + 3.0;
+        pg.ops.push_back(FpgOp{FpgOpKind::Image, 0, ap, "", {ix, iy, w_mm, h_mm}, {}});
+        doc.index.nodes[nid].push_back(NodeSpan{cur_page, ix, iy, w_mm, h_mm});
+        return std::max(box_y, iy + h_mm + 2.5);
+    }
+
+    // Render a <draw:frame> anchored inside a paragraph or nested inside another frame.
+    double render_nested_frame(const XmlNode& frame, double parent_x, double parent_y, double parent_w,
+                               const std::string& para_align, bool allow_paginate) {
+        double fw = parse_length_mm(frame.attr("width")).value_or(0.0);
+        double fh = parse_length_mm(frame.attr("height")).value_or(0.0);
+        auto rx = parse_length_mm(frame.attr("x"));
+        auto ry = parse_length_mm(frame.attr("y"));
+        std::string alt = frame.attr("name");
+
+        if (const auto* im = frame.find_direct("image")) {
+            std::optional<double> abs_x, abs_y;
+            if (frame.attr("anchor-type") == "frame") {
+                abs_x = parent_x + rx.value_or(0.0);
+                abs_y = parent_y + ry.value_or(0.0);
+            } else if (frame.attr("anchor-type") == "paragraph" && ((rx && *rx < -2.0) || (ry && *ry < -2.0))) {
+                // Full-bleed banner offset into page margins
+                abs_x = std::max(0.0, parent_x + rx.value_or(0.0));
+                abs_y = std::max(0.0, parent_y + ry.value_or(0.0));
+            }
+            return draw_image_in_box(im->attr("href"), fw, fh, alt, parent_x, parent_y, parent_w,
+                                     allow_paginate, para_align, abs_x, abs_y);
+        }
+
+        if (const auto* tb = frame.find_direct("text-box")) {
+            double min_h = fh;
+            if (auto mh = parse_length_mm(tb->attr("min-height"))) min_h = std::max(min_h, *mh);
+            double box_w = (fw > 5.0) ? std::min(fw, cur_geom.w_mm - 8.0) : parent_w;
+            double fx = parent_x;
+            double fy = parent_y;
+            if (frame.attr("anchor-type") == "frame") {
+                fx = parent_x + rx.value_or(0.0);
+                fy = parent_y + ry.value_or(0.0);
+            } else {
+                if (rx && *rx > 0.0) fx = std::min(parent_x + *rx, cur_geom.w_mm - box_w - 4.0);
+                if (allow_paginate) {
+                    cur_y = parent_y;
+                    ensure_space(std::max(min_h, 12.0));
+                    fy = cur_y;
+                }
+            }
+
+            double y_cursor = fy;
+            double max_y = fy + min_h;
+            bool prev_float = in_floating_frame;
+            in_floating_frame = true;
+            for (const auto& ch : tb->children) {
+                if (ch.is_text) continue;
+                if (ch.tag == "frame") {
+                    double ey = render_nested_frame(ch, fx, fy, box_w, "left", false);
+                    if (ey > max_y) max_y = ey;
+                } else if (ch.tag == "table") {
+                    y_cursor = draw_table_in_box(ch, fx, y_cursor, box_w, false);
+                } else if (ch.tag == "p" || ch.tag == "h") {
+                    y_cursor = draw_para_in_box(ch, fx, y_cursor, box_w, 0, false);
+                } else if (ch.tag == "list") {
+                    for (const auto& li : ch.children) {
+                        if (!li.is_text && (li.tag == "list-item" || li.tag == "list-header")) {
+                            for (const auto& lp : li.children) {
+                                if (!lp.is_text && (lp.tag == "p" || lp.tag == "h")) {
+                                    y_cursor = draw_para_in_box(lp, fx, y_cursor, box_w, 1, false);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            in_floating_frame = prev_float;
+            if (y_cursor > max_y) max_y = y_cursor;
+            return max_y + (allow_paginate ? 2.5 : 0.0);
+        }
+        return parent_y;
     }
 
     double draw_wrapped_lines(const std::string& node_id, const std::vector<WrappedLine>& lines,
@@ -1305,13 +1392,11 @@ struct OdtLayout {
             y = cur_y;
         }
         if (allow_paginate) page_has_body = true;
+        bool had_frame = false;
         for (const auto& sub : ch.children) {
             if (!sub.is_text && sub.tag == "frame") {
-                double fw = parse_length_mm(sub.attr("width")).value_or(0.0);
-                double fh = parse_length_mm(sub.attr("height")).value_or(0.0);
-                if (const auto* im = sub.find_direct("image")) {
-                    y = draw_image_in_box(im->attr("href"), fw, fh, sub.attr("name"), box_x, y, box_w, allow_paginate);
-                }
+                had_frame = true;
+                y = render_nested_frame(sub, box_x, y, box_w, rs.align, allow_paginate);
             }
         }
         if (ch.tag == "h") {
@@ -1326,7 +1411,7 @@ struct OdtLayout {
         collect_runs_rec(ch, ss, rs, metrics, runs);
         std::string plain = runs_to_plain(runs);
         if (plain.empty()) {
-            return y + std::max(2.5, rs.font_size_mm * 1.1);
+            return had_frame ? y : (y + std::max(2.5, rs.font_size_mm * 1.1));
         }
         std::string nid = gen_id();
         SemanticNode sn;
@@ -1544,7 +1629,7 @@ struct OdtLayout {
                     const auto& cp = cd.paras[pi];
                     if (cp.plain.empty()) {
                         pre[idx].para_lines.emplace_back();
-                        if (cd.paras.size() > 1) ch_mm += cp.empty_h;
+                        ch_mm += cp.empty_h;
                     } else {
                         double cindent = (cp.list_depth > 0) ? (4.5 * double(cp.list_depth)) : 0.0;
                         auto wls = wrap_runs(cp.runs, metrics, std::max(8.0, inner_w - cindent));
