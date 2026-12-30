@@ -336,6 +336,7 @@ struct OdfStyle {
     std::optional<BorderEdge> border_left;
     std::optional<BorderEdge> border_right;
     std::optional<std::string> wrap;
+    std::optional<std::string> horiz_pos;
     std::optional<int> column_count;
     std::optional<double> column_gap_mm;
     bool break_before_page = false;
@@ -363,6 +364,7 @@ struct ResolvedStyle {
     BorderEdge border_left;
     BorderEdge border_right;
     std::string wrap = "none";
+    std::string horiz_pos;
     int column_count = 1;
     double column_gap_mm = 8.0;
     bool break_before_page = false;
@@ -438,6 +440,7 @@ public:
             } else if (p.tag == "graphic-properties") {
                 if (auto bg = parse_hex_color(p.attr("background-color"))) st.bg_color = *bg;
                 if (p.has_attr("wrap")) st.wrap = p.attr("wrap");
+                if (p.has_attr("horizontal-pos")) st.horiz_pos = p.attr("horizontal-pos");
                 if (auto b = parse_border(p.attr("border"))) {
                     st.border_top = st.border_bottom = st.border_left = st.border_right = *b;
                 }
@@ -534,6 +537,7 @@ public:
             if (s->border_left) out.border_left = *s->border_left;
             if (s->border_right) out.border_right = *s->border_right;
             if (s->wrap) out.wrap = *s->wrap;
+            if (s->horiz_pos) out.horiz_pos = *s->horiz_pos;
             if (s->column_count) out.column_count = *s->column_count;
             if (s->column_gap_mm) out.column_gap_mm = *s->column_gap_mm;
             if (s->break_before_page) out.break_before_page = true;
@@ -1207,6 +1211,12 @@ struct OdtLayout {
         std::string alt = frame.attr("name");
 
         if (const auto* im = frame.find_direct("image")) {
+            ResolvedStyle fst = ss.resolve(frame.attr("style-name"));
+            std::string eff_align = para_align;
+            if (fst.horiz_pos == "center") eff_align = "center";
+            else if (fst.horiz_pos == "right") eff_align = "right";
+            else if (fst.horiz_pos == "left" || fst.horiz_pos == "from-left") eff_align = "left";
+
             std::optional<double> abs_x, abs_y;
             if (frame.attr("anchor-type") == "frame") {
                 abs_x = parent_x + rx.value_or(0.0);
@@ -1217,7 +1227,7 @@ struct OdtLayout {
                 abs_y = std::max(0.0, parent_y + ry.value_or(0.0));
             }
             return draw_image_in_box(im->attr("href"), fw, fh, alt, parent_x, parent_y, parent_w,
-                                     allow_paginate, para_align, abs_x, abs_y);
+                                     allow_paginate, eff_align, abs_x, abs_y);
         }
 
         if (const auto* tb = frame.find_direct("text-box")) {
@@ -1521,7 +1531,9 @@ struct OdtLayout {
                             for (const auto& p : container.children) {
                                 if (p.is_text) continue;
                                 if (p.tag == "p" || p.tag == "h") {
-                                    ResolvedStyle ps = ss.resolve(p.attr("style-name"), cs);
+                                    ResolvedStyle cell_base = cs;
+                                    cell_base.margin_bottom_mm = 0.0;
+                                    ResolvedStyle ps = ss.resolve(p.attr("style-name"), cell_base);
                                     CellPara cp;
                                     cp.align = ps.align;
                                     cp.margin_bottom = std::min(ps.margin_bottom_mm, 2.5);
@@ -1777,7 +1789,7 @@ struct OdtLayout {
                 } else {
                     process_block_children(ch, list_depth);
                 }
-            } else if (ch.tag == "table-of-content" || ch.tag == "index-body") {
+            } else if (ch.tag == "table-of-content" || ch.tag == "index-body" || ch.tag == "index-title") {
                 process_block_children(ch, list_depth);
             }
         }
