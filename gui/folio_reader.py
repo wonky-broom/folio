@@ -1448,6 +1448,7 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
             h_px = max(100, int(round(p.get("height_mm", 297.0) * self._px_per_mm)))
             pic = Gtk.Picture()
             pic.set_can_shrink(False)
+            pic.set_halign(Gtk.Align.CENTER)
             pic.set_size_request(w_px, h_px)
             pic.add_css_class("folio-page-frame")
             pic.set_cursor(cursor)
