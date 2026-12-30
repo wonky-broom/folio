@@ -438,6 +438,25 @@ int folio_viewer_export_pwg(void* handle, int dpi, const char* out_path) {
     return 1;
 }
 
+int folio_viewer_export_pdf(void* handle, const char* hidden_layers_csv, const char* out_path) {
+    auto* s = static_cast<ViewerSession*>(handle);
+    if (!s || !s->doc || !out_path) return 0;
+    std::set<std::string> hidden;
+    if (hidden_layers_csv && hidden_layers_csv[0]) {
+        std::istringstream iss(hidden_layers_csv);
+        std::string item;
+        while (std::getline(iss, item, ',')) {
+            if (!item.empty()) hidden.insert(item);
+        }
+    }
+    auto st = folio::export_pdf(*s->doc, out_path, hidden);
+    if (!st) {
+        s->last_error = st.error().code + ": " + st.error().message;
+        return 0;
+    }
+    return 1;
+}
+
 int folio_viewer_extract_attachment(void* handle, const char* att_path, const char* out_path) {
     auto* s = static_cast<ViewerSession*>(handle);
     if (!s || !s->doc || !att_path || !out_path) return 0;

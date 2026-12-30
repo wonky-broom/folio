@@ -31,4 +31,12 @@ Result<ImageBuffer> render_page(const Document& doc,
 // ready for driverless IPP Everywhere / AirPrint / CUPS printing.
 Status export_pwg_raster(const Document& doc, const std::string& out_path, int dpi = 300);
 
+// Export all pages of a Folio Document as a native vector PDF 1.4 file with
+// embedded TrueType fonts (Identity-H + ToUnicode for full UTF-8 copy/search),
+// vector paths, PNG/JPEG images with alpha masks, mixed portrait/landscape pages,
+// and clickable internal (#node_id) & external (https/mailto) hyperlinks.
+Status export_pdf(const Document& doc,
+                  const std::string& out_path,
+                  const std::set<std::string>& hidden_layers = {});
+
 }  // namespace folio

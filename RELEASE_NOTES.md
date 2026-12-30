@@ -7,8 +7,8 @@ This release ships the **Folio v1.0** zero-dependency C++20 reference library (`
 ## Downloads
 
 ### Frontend — Folio Reader Desktop Package (Linux `.deb`)
-- **File:** `folio-reader_1.0.0_amd64.deb` (775 KB)
-- **SHA-256:** `fd21d9299c67400457d72f1be39707ed4f9b444115bc1f9320dfe52252f06f2a`
+- **File:** `folio-reader_1.0.0_amd64.deb` (821 KB)
+- **SHA-256:** `c76c1ab5decb55f44acda7324e0e2a0c8c74eedadacca98e1dd033516e843aa4`
 - **Platform:** Built on **Ubuntu 24.04 LTS (`amd64` / x86_64)**; compatible with **Ubuntu 24.04+**, **Linux Mint 22+**, **Pop!_OS 24.04+**, and **Debian 13+** (`x86_64`).
 - **Includes:**
   - **Folio Reader** native GTK 4 desktop GUI (`/usr/bin/folio-reader`)
@@ -37,7 +37,7 @@ This release ships the **Folio v1.0** zero-dependency C++20 reference library (`
 - **Full Live Markup Studio (`overlays/*.json`):** Select/move/edit, TextBox, Callout (with pointer arrow), multiply-blended Highlight, Box, Arrow, freehand Pen, Measure (mm / scaled engineering meters), Scale Calibration (`1:N`), and soft-lock support.
 - **Destructive Redaction (SPEC 10.2):** Stage `[REDACT]` boxes on-page or run surgical **Redact Text (Search)** — permanently purges underlying text and pixels on Save Revision or Flatten.
 - **Signing, Encryption & Binder:** Generate Ed25519 keys and sign/flatten-and-sign directly from the GUI, seal archives to `.folio.enc` (Argon2id + XChaCha20-Poly1305) with native passphrase unlock, and attach child `.folio` files in Binder mode.
-- **Print & Export:** Native GTK 4 Print (`Ctrl+P`), PWG 5102.4 print raster (`.pwg`), multi-page PDF export (`.pdf`), PNG, Markdown, and plain text.
+- **Print & Export:** Native GTK 4 Print (`Ctrl+P`), **native zero-dependency C++20 vector PDF export** (`folio pdf` / **Export PDF Copy** — embedded TrueType fonts with selectable UTF-8 text, transparent PNG masks, mixed portrait/landscape pages, and clickable internal/external links), PWG 5102.4 print raster (`.pwg`), PNG, Markdown, and plain text.
 - **Native `.odt` Import:** Import OpenDocument Text (`.odt`) files directly from **File → Import `.odt` Document…**, the Open dialog, or drag-and-drop — converts headers/footers, logos, tables, lists, inline formatting, and embedded images into a validated `.folio` archive using `libfolio`'s built-in zero-dependency C++20 converter (`folio import`).
 - **Search, Layers & Inspector:** Spatial-index search (`Ctrl+F`) with page highlights, interactive `#layer` toggles, Semantic Text view, and clickable validation/signature Inspector.
 

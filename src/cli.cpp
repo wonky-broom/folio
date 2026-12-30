@@ -29,6 +29,7 @@ void print_usage() {
         << "  folio keygen <secret.key> <public.key>           Generate an audited Ed25519 signing keypair\n"
         << "  folio sign <in.folio> <secret.key> <signer> <out.folio>  Attach an Ed25519 signature\n"
         << "  folio render <file.folio> <out_prefix> [dpi]     Rasterize pages to <out_prefix>-0001.png (default 150 DPI)\n"
+        << "  folio pdf <file.folio> <out.pdf>                 Export native vector PDF (searchable text & clickable links)\n"
         << "  folio raster <file.folio> <out.pwg> [dpi]        Export PWG 5102.4 Raster for IPP printing (default 300 DPI)\n"
         << "  folio encrypt <in.folio> <out.folio.enc> <pass>  Wrap .folio in Argon2id + XChaCha20-Poly1305 envelope\n"
         << "  folio decrypt <in.folio.enc> <out.folio> <pass>  Decrypt a .folio.enc envelope\n"
@@ -352,6 +353,21 @@ int main(int argc, char** argv) {
             }
             std::cout << "Rendered " << out_path << " (" << img.value().width << "x" << img.value().height << ")\n";
         }
+        return 0;
+    }
+
+    if (cmd == "pdf" && argc >= 4) {
+        auto res = folio::Document::load_file(argv[2]);
+        if (!res) {
+            std::cerr << "Error [" << res.error().code << "]: " << res.error().message << "\n";
+            return 1;
+        }
+        auto st = folio::export_pdf(res.value(), argv[3]);
+        if (!st) {
+            std::cerr << "Error [" << st.error().code << "]: " << st.error().message << "\n";
+            return 1;
+        }
+        std::cout << "Exported vector PDF " << argv[3] << " (" << res.value().pages.size() << " page(s))\n";
         return 0;
     }
 

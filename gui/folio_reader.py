@@ -207,6 +207,9 @@ class FolioEngine:
         self._lib.folio_viewer_export_pwg.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
         self._lib.folio_viewer_export_pwg.restype = ctypes.c_int
 
+        self._lib.folio_viewer_export_pdf.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+        self._lib.folio_viewer_export_pdf.restype = ctypes.c_int
+
         self._lib.folio_viewer_extract_attachment.argtypes = [
             ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p
         ]
@@ -304,6 +307,10 @@ class FolioEngine:
 
     def export_pwg(self, dpi: int, out_path: str) -> bool:
         return bool(self._lib.folio_viewer_export_pwg(self._handle, int(dpi), out_path.encode("utf-8")))
+
+    def export_pdf(self, hidden_layers: set[str], out_path: str) -> bool:
+        csv = ",".join(sorted(hidden_layers)).encode("utf-8")
+        return bool(self._lib.folio_viewer_export_pdf(self._handle, csv, out_path.encode("utf-8")))
 
     def extract_attachment(self, att_path: str, out_path: str) -> bool:
         return bool(self._lib.folio_viewer_extract_attachment(
@@ -2763,19 +2770,16 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
         self._choose_save_folio("Export Current Page as PNG", f"{stem}-page-{self.current_page + 1:04d}.png", do_png)
 
     def _on_export_pdf(self):
-        if not self.doc_info or not HAS_PIL:
+        if not self.doc_info:
             return
         stem = Path(self.current_path or "folio").stem
         def do_pdf(out_path: str):
-            pages_imgs = []
-            for i in range(len(self.doc_info.get("pages", []))):
-                buf, w, h = self.engine.render_page(i, 150.0, self.hidden_layers)
-                if buf:
-                    pages_imgs.append(Image.frombytes("RGBA", (w, h), buf).convert("RGB"))
-            if pages_imgs:
-                pages_imgs[0].save(out_path, "PDF", resolution=150.0, save_all=True, append_images=pages_imgs[1:])
-                self._set_status(f"Exported {len(pages_imgs)}-page PDF -> {os.path.basename(out_path)}")
-        self._choose_save_folio("Export PDF Copy", f"{stem}.pdf", do_pdf)
+            if self.engine.export_pdf(self.hidden_layers, out_path):
+                n = len(self.doc_info.get("pages", []))
+                self._set_status(f"Exported {n}-page vector PDF -> {os.path.basename(out_path)}")
+            else:
+                self._show_message("Export Failed", self.engine.last_error(), error=True)
+        self._choose_save_folio("Export Vector PDF", f"{stem}.pdf", do_pdf)
 
     def _on_export_pwg(self):
         if not self.doc_info:

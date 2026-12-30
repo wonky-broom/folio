@@ -27,7 +27,7 @@ if [ ! -f "${ROOT_DIR}/gui/libfolio_viewer.so" ] || \
     "${ROOT_DIR}/src/sha256.cpp" "${ROOT_DIR}/src/json.cpp" "${ROOT_DIR}/src/zip.cpp" \
     "${ROOT_DIR}/src/fpg.cpp" "${ROOT_DIR}/src/crypto.cpp" "${ROOT_DIR}/src/forms.cpp" \
     "${ROOT_DIR}/src/ttf_subset.cpp" "${ROOT_DIR}/src/math.cpp" "${ROOT_DIR}/src/folio.cpp" \
-    "${ROOT_DIR}/src/folio_c.cpp" "${ROOT_DIR}/src/markdown.cpp" "${ROOT_DIR}/src/odt.cpp" "${ROOT_DIR}/src/render.cpp" \
+    "${ROOT_DIR}/src/folio_c.cpp" "${ROOT_DIR}/src/markdown.cpp" "${ROOT_DIR}/src/odt.cpp" "${ROOT_DIR}/src/render.cpp" "${ROOT_DIR}/src/pdf_export.cpp" \
     "${ROOT_DIR}/build/pic/monocypher.o" "${ROOT_DIR}/build/pic/monocypher-ed25519.o" \
     -o "${ROOT_DIR}/gui/libfolio_viewer.so"
 else
