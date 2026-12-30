@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folio (.folio): The Modern Replacement for PDF</title>
+<meta name="description" content="Folio is an ageless, dual-layer, AI-ready, tamper-evident open document standard designed to replace PDF, with zero executable code, pixel-exact printing, and 100-year inspectability.">
+<meta property="og:title" content="Folio (.folio): The Modern Replacement for PDF">
+<meta property="og:description" content="An open v1.0-rc1 archival document standard: zero executable code, mandatory semantic + visual layers, catch-all cryptographic integrity, and a ~4,500 LOC zero-dependency C++20 reference library.">
+<meta property="og:type" content="website">
+<style>
+  :root {
+    --paper: #faf9f6;
+    --surface: #ffffff;
+    --surface-alt: #f2efe9;
+    --ink: #12151a;
+    --ink-soft: #3a4250;
+    --muted: #5f6878;
+    --rule: #ddd8ce;
+    --rule-strong: #1e232b;
+    --accent: #1849a9;
+    --accent-dark: #10347c;
+    --accent-tint: #ebf1fc;
+    --ok: #126b41;
+    --ok-tint: #e6f6ee;
+    --warn: #9a3412;
+    --code-bg: #141820;
+    --code-ink: #e8edf5;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --serif: Georgia, "Iowan Old Style", "Palatino Linotype", Palatino, serif;
+    --maxw: 1120px;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .container {
+    max-width: var(--maxw);
+    margin: 0 auto;
+    padding: 0 24px;
+  }
+
+  /* Header / Nav */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(250, 249, 246, 0.92);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--rule);
+  }
+  .topbar-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 62px;
+    flex-wrap: wrap;
+    padding: 10px 24px;
+  }
+  .brand {
+    display: inline;
+    color: var(--ink);
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    font-size: 14px;
+    text-decoration: none;
+  }
+  .brand:hover { text-decoration: none; }
+  .brand-mark {
+    display: inline-block;
+    vertical-align: middle;
+    margin-right: 8px;
+    padding: 3px 9px;
+    border: 2px solid var(--ink);
+    background: var(--surface);
+    box-shadow: 2px 2px 0 var(--ink);
+  }
+  .ver-pill {
+    display: inline-block;
+    vertical-align: middle;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--accent-tint);
+    color: var(--accent);
+    border: 1px solid #c7d7f6;
+  }
+  .nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .nav a {
+    display: inline-block;
+    padding: 4px 6px;
+    margin-right: 4px;
+    color: var(--ink-soft);
+  }
+  .nav a:hover { color: var(--ink); text-decoration: none; }
+  .nav a.nav-cta {
+    padding: 6px 13px;
+    margin-right: 0;
+    border-radius: 6px;
+    background: var(--ink);
+    color: #fff !important;
+    font-weight: 600;
+  }
+  .nav a.nav-cta:hover { background: var(--accent); }
+
+  /* Hero */
+  .hero {
+    padding: 72px 0 56px;
+    border-bottom: 1px solid var(--rule);
+    background-color: var(--surface);
+    background:
+      radial-gradient(circle at 85% 15%, rgba(24, 73, 169, 0.06), transparent 42%),
+      linear-gradient(180deg, var(--surface) 0%, var(--paper) 100%);
+  }
+  .eyebrow {
+    display: block;
+    width: fit-content;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-tint);
+    border: 1px solid #c7d7f6;
+    padding: 5px 12px;
+    border-radius: 999px;
+    margin-bottom: 22px;
+  }
+  .hero h1 {
+    font-family: var(--serif);
+    font-size: clamp(2.4rem, 5.2vw, 3.85rem);
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+    margin: 0 0 20px;
+    max-width: 18ch;
+  }
+  .hero .lead {
+    font-size: clamp(1.06rem, 1.8vw, 1.25rem);
+    color: var(--ink-soft);
+    max-width: 64ch;
+    margin: 0 0 32px;
+  }
+  .cta-row {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    margin-bottom: 36px;
+  }
+  .btn {
+    display: inline-block;
+    padding: 12px 20px;
+    margin-right: 8px;
+    margin-bottom: 8px;
+    border-radius: 7px;
+    font-weight: 650;
+    font-size: 15px;
+    border: 1.5px solid var(--ink);
+    transition: transform 0.08s ease, background 0.15s ease;
+    text-decoration: none;
+  }
+  .btn:hover { text-decoration: none; transform: translateY(-1px); }
+  .btn-primary {
+    background: var(--ink);
+    color: #fff;
+    box-shadow: 3px 3px 0 var(--accent);
+  }
+  .btn-primary:hover { background: var(--accent); border-color: var(--accent); }
+  .btn-secondary {
+    background: var(--surface);
+    color: var(--ink);
+  }
+  .btn-secondary:hover { background: var(--surface-alt); }
+
+  /* Stat strip */
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+    padding-top: 28px;
+    border-top: 1px solid var(--rule);
+    max-width: 680px;
+  }
+  .stat {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 16px 18px;
+  }
+  .stat-val {
+    font-family: var(--mono);
+    font-size: 1.55rem;
+    font-weight: 800;
+    color: var(--ink);
+    line-height: 1.2;
+  }
+  .stat-label {
+    font-size: 13px;
+    color: var(--muted);
+    margin-top: 4px;
+  }
+
+  /* Sections */
+  section {
+    padding: 68px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  section.alt { background: var(--surface); }
+  .section-kicker {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+  h2 {
+    font-family: var(--serif);
+    font-size: clamp(1.75rem, 3vw, 2.35rem);
+    line-height: 1.18;
+    letter-spacing: -0.015em;
+    margin: 0 0 14px;
+  }
+  .section-intro {
+    color: var(--ink-soft);
+    font-size: 1.05rem;
+    max-width: 68ch;
+    margin: 0 0 36px;
+  }
+
+  /* Cards */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 20px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    padding: 24px;
+  }
+  section.alt .card { background: var(--paper); }
+  .card h3 {
+    margin: 0 0 10px;
+    font-size: 1.12rem;
+    line-height: 1.3;
+  }
+  .card p {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: 0.96rem;
+  }
+  .tag-bad {
+    display: block;
+    width: fit-content;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 4px;
+    background: #fee2e2;
+    color: #991b1b;
+    margin-bottom: 10px;
+  }
+  .tag-good {
+    display: block;
+    width: fit-content;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 4px;
+    background: var(--ok-tint);
+    color: var(--ok);
+    margin-bottom: 10px;
+  }
+
+  /* Five Laws */
+  .laws {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 14px;
+  }
+  .law {
+    display: block;
+    background: var(--surface);
+    border: 1px solid var(--rule-strong);
+    box-shadow: 3px 3px 0 rgba(18, 21, 26, 0.1);
+    border-radius: 8px;
+    padding: 20px 18px;
+  }
+  .law-num {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+  .law h3 {
+    margin: 0 0 8px;
+    font-size: 1rem;
+    line-height: 1.25;
+  }
+  .law p {
+    margin: 0;
+    font-size: 0.89rem;
+    color: var(--ink-soft);
+  }
+
+  /* Code / Anatomy */
+  .anatomy-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 20px;
+  }
+  .code-block {
+    background: var(--code-bg);
+    color: var(--code-ink);
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid #262d3b;
+  }
+  .code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    background: #1c222e;
+    border-bottom: 1px solid #2a3242;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: #9aa7bd;
+  }
+  .copy-btn {
+    background: #2b3446;
+    color: #e8edf5;
+    border: 1px solid #3f4b63;
+    border-radius: 4px;
+    padding: 3px 9px;
+    font-family: var(--mono);
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .copy-btn:hover { background: var(--accent); border-color: var(--accent); }
+  pre {
+    margin: 0;
+    padding: 18px 20px;
+    background: var(--code-bg);
+    color: var(--code-ink);
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+  code {
+    font-family: var(--mono);
+    font-size: 0.9em;
+  }
+  p code, li code, td code, footer code {
+    background: var(--surface-alt);
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--rule);
+    color: var(--ink);
+  }
+  a code { color: var(--accent); }
+  .c-dim { color: #7e8ca6; }
+  .c-kw { color: #7dd3fc; }
+  .c-str { color: #86efac; }
+  .c-dir { color: #fcd34d; }
+
+  /* Comparison table */
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--rule-strong);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  table {
+    width: 100%;
+    margin: 0;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  th, td {
+    text-align: left;
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
+  }
+  tr:last-child td { border-bottom: none; }
+  thead th {
+    background: var(--ink);
+    color: #fff;
+    font-size: 13px;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+  thead th.col-folio { background: var(--accent); }
+  tbody td:first-child { font-weight: 700; width: 190px; }
+  tbody td.col-folio { background: #f7faff; }
+
+  /* License cards */
+  .lic-badge {
+    display: block;
+    width: fit-content;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-tint);
+    padding: 3px 9px;
+    border-radius: 4px;
+    margin-bottom: 10px;
+  }
+
+  /* Footer */
+  footer {
+    padding: 36px 0 48px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .footer-inner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .footer-links {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .footer-links a {
+    display: inline-block;
+    margin-right: 12px;
+  }
+
+  @media (max-width: 1040px) {
+    .laws { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (max-width: 960px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .grid-3 { grid-template-columns: 1fr; }
+    .anatomy-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 720px) {
+    .grid-2 { grid-template-columns: 1fr; }
+    .laws { grid-template-columns: 1fr; }
+    .stats { grid-template-columns: 1fr; }
+    .hero { padding: 48px 0 40px; }
+    section { padding: 48px 0; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="container topbar-inner">
+    <a class="brand" href="#top">
+      <span class="brand-mark">FOLIO</span>
+      <span class="ver-pill">v1.0-rc1</span>
+    </a>
+    <nav class="nav" aria-label="Primary">
+      <a href="#why">Why Replace PDF</a>
+      <a href="#laws">Five Laws</a>
+      <a href="#anatomy">Inside .folio</a>
+      <a href="#compare">Compare</a>
+      <a href="#downloads">Downloads</a>
+      <a href="#quickstart">Quick Start</a>
+      <a href="#governance">License</a>
+      <a class="nav-cta" href="https://github.com/wonky-broom/folio/releases/latest" target="_blank" rel="noopener">Releases ↗</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- Hero -->
+  <section class="hero">
+    <div class="container">
+      <div class="eyebrow">OPEN SPECIFICATION · APPLICATION/VND.FOLIO+ZIP · ZERO EXECUTABLE CODE</div>
+      <h1>The Modern Replacement for PDF.</h1>
+      <p class="lead">
+        <strong>Folio (<code>.folio</code>)</strong> is an ageless, dual-layer, AI-ready, tamper-evident archival document standard.
+        Built from a clean sheet for 100-year longevity, pixel-identical printing, and opening documents as safely as decoding a PNG.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#downloads">Download Folio Reader &amp; libfolio</a>
+        <a class="btn btn-secondary" href="https://github.com/wonky-broom/folio/blob/main/SPEC.md" target="_blank" rel="noopener">Read Specification (v1.0-rc1)</a>
+        <a class="btn btn-secondary" href="https://github.com/wonky-broom/folio/releases/latest" target="_blank" rel="noopener">Latest Releases ↗</a>
+      </div>
+
+      <div class="stats">
+        <div class="stat">
+          <div class="stat-val">0</div>
+          <div class="stat-label">Scripts, macros, or network fetches allowed</div>
+        </div>
+        <div class="stat">
+          <div class="stat-val">~4,500 LOC</div>
+          <div class="stat-label">Zero-dependency C++20 reference library</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Why Replace PDF -->
+  <section id="why">
+    <div class="container">
+      <div class="section-kicker">The Problem With 1993</div>
+      <h2>PDF was built for PostScript printers, not security, AI, or long-term archival trust.</h2>
+      <p class="section-intro">
+        PDF engines now exceed a million lines of C++ to support decades of bolted-on features: embedded JavaScript, incremental-update signature loopholes, shattered text streams, and honor-system DRM. Folio keeps what made PDF great (exact visual fidelity) and rebuilds everything underneath cleanly.
+      </p>
+
+      <div class="grid-2">
+        <article class="card">
+          <span class="tag-bad">PDF: JavaScript, Launch Actions &amp; 1M+ LOC CVEs</span>
+          <h3>As safe to open as a PNG</h3>
+          <p>Folio forbids all executable code, scripting, macros, external URL auto-fetches, and shell actions. Strict parsing rejects malformed archives, ZIP bombs, and unknown opcodes instead of guessing.</p>
+        </article>
+
+        <article class="card">
+          <span class="tag-bad">PDF: Shattered Glyphs &amp; Hidden Prompt Injection</span>
+          <h3>Dual-layer truth for humans &amp; AI</h3>
+          <p>Every visual mark is explicitly bound to a structured node in <code>semantic.json</code> (or declared decorative via <code>#artifact</code>). Mandatory Unicode NFC text parity and visibility checks eliminate invisible prompt-injection text.</p>
+        </article>
+
+        <article class="card">
+          <span class="tag-bad">PDF: Byte-Range Shadow Attacks</span>
+          <h3>Catch-all cryptographic integrity</h3>
+          <p><code>integrity.json</code> hashes every file in the archive, including overlays and attachments. Detached Ed25519 signatures (with optional X.509, RFC 3161 timestamps, and OCSP/CRL) break if a single byte changes anywhere.</p>
+        </article>
+
+        <article class="card">
+          <span class="tag-bad">PDF: Opaque Binary &amp; Broken Redactions</span>
+          <h3>100-year inspectability &amp; true redaction</h3>
+          <p>A <code>.folio</code> file is a strict ISO/IEC 21320-1 ZIP with human-readable UTF-8 JSON and SI millimeter page streams. Redaction must destructively purge underlying text and pixels, never just draw a black box on top.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Five Laws -->
+  <section id="laws" class="alt">
+    <div class="container">
+      <div class="section-kicker">Design Philosophy</div>
+      <h2>The Five Laws of Folio</h2>
+      <p class="section-intro">
+        Every feature in the v1.0-rc1 specification is held to five non-negotiable invariants.
+      </p>
+
+      <div class="laws">
+        <div class="law">
+          <div class="law-num">LAW 01</div>
+          <h3>Dual-Layer by Mandate</h3>
+          <p>Every visual mark is bound to a semantic node (<code>#node &lt;id&gt;</code>) or explicitly declared decorative (<code>#artifact</code>).</p>
+        </div>
+        <div class="law">
+          <div class="law-num">LAW 02</div>
+          <h3>Zero Executable Code</h3>
+          <p>No JavaScript, no macros, no external fetches. Opening a <code>.folio</code> is strictly declarative and safe.</p>
+        </div>
+        <div class="law">
+          <div class="law-num">LAW 03</div>
+          <h3>Archival by Default</h3>
+          <p>All fonts, images, and ICC profiles are embedded and SHA-256 content-addressed in the base format.</p>
+        </div>
+        <div class="law">
+          <div class="law-num">LAW 04</div>
+          <h3>Strict Parsing Only</h3>
+          <p>One canonical encoding per feature (RFC 8785 JCS JSON, sorted ZIP). Malformed files are rejected, never guessed.</p>
+        </div>
+        <div class="law">
+          <div class="law-num">LAW 05</div>
+          <h3>100-Year Inspectability</h3>
+          <p>Even without Folio software, any ZIP tool and UTF-8 editor recovers the full structured text, assets, and layout.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Anatomy -->
+  <section id="anatomy">
+    <div class="container">
+      <div class="section-kicker">Inside a .folio File</div>
+      <h2>Transparent, canonical, and self-verifying.</h2>
+      <p class="section-intro">
+        Rename any <code>.folio</code> to <code>.zip</code> and inspect it with standard tools. Every coordinate is in pure SI millimeters from a top-left origin, every asset is content-addressed by SHA-256, and every page is a clean line-oriented display list.
+      </p>
+
+      <div class="anatomy-grid">
+        <div class="code-block">
+          <div class="code-head">
+            <span>document.folio (ISO/IEC 21320-1 ZIP)</span>
+            <span>canonical UTF-8 order</span>
+          </div>
+<pre><span class="c-dir">document.folio</span>
+|-- <span class="c-kw">mimetype</span>          <span class="c-dim"># 25B uncompressed: application/vnd.folio+zip</span>
+|-- <span class="c-kw">manifest.json</span>     <span class="c-dim"># Dublin Core metadata, provenance, pages, fonts</span>
+|-- <span class="c-kw">semantic.json</span>     <span class="c-dim"># Mandatory structured UTF-8 document tree</span>
+|-- <span class="c-kw">index.json</span>        <span class="c-dim"># O(1) spatial index (node_id -&gt; page &amp; mm bbox)</span>
+|-- <span class="c-dir">pages/</span>
+|   |-- 0001.fpg      <span class="c-dim"># Frozen visual display list (SI mm units)</span>
+|   `-- 0002.fpg
+|-- <span class="c-dir">assets/sha256/</span>    <span class="c-dim"># Embedded OTF/TTF, PNG/JPG, .cmyk, ICC</span>
+|-- <span class="c-dir">data/</span>             <span class="c-dim"># Optional machine-readable JSON/CSV datasets</span>
+|-- <span class="c-dir">attachments/</span>      <span class="c-dim"># Optional signed child .folio files (Binder)</span>
+|-- forms.json        <span class="c-dim"># Optional declarative forms (zero scripting)</span>
+|-- <span class="c-dir">overlays/</span>         <span class="c-dim"># Optional markups (hashed in integrity.json)</span>
+|-- <span class="c-kw">integrity.json</span>    <span class="c-dim"># Catch-all SHA-256 manifest of all entries</span>
+`-- <span class="c-dir">signatures/</span>
+    `-- author.sig.json  <span class="c-dim"># Detached Ed25519 + optional X.509 / RFC 3161</span></pre>
+        </div>
+
+        <div class="code-block">
+          <div class="code-head">
+            <span>pages/0001.fpg</span>
+            <span>human-readable display list</span>
+          </div>
+<pre><span class="c-kw">#folio-page 1.0</span>
+
+<span class="c-dim">// Decorative background rule</span>
+<span class="c-kw">#artifact rule</span>
+stroke 0.1 0.28 0.66 1.0
+lw 0.4
+begin
+M 25.0 34.0
+L 185.0 34.0
+do_stroke
+
+<span class="c-dim">// Bound directly to semantic.json node "h1"</span>
+<span class="c-kw">#node h1</span>
+<span class="c-kw">#layer default</span>
+fill 0.07 0.08 0.10 1.0
+font f_bold 7.5
+text 25.0 30.0 <span class="c-str">"Q4 Service Agreement"</span>
+
+<span class="c-dim">// Toggleable engineering / CAD layer</span>
+<span class="c-kw">#node fig_plan</span>
+<span class="c-kw">#layer electrical</span>
+stroke 0.80 0.15 0.15 1.0
+rect 40.0 60.0 110.0 75.0
+do_stroke</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Workflows -->
+  <section class="alt">
+    <div class="container">
+      <div class="section-kicker">Engineered for Real-World Domains</div>
+      <h2>One clean format from legal contracts to CAD blueprints.</h2>
+      <p class="section-intro">
+        Instead of spawning fragmented sub-standards (PDF/A, PDF/X, PDF/UA, PDF/E), Folio bakes archival integrity, accessibility, math, layers, and commercial print into v1.0.
+      </p>
+
+      <div class="grid-3">
+        <article class="card">
+          <span class="tag-good">Legal &amp; Compliance</span>
+          <h3>Binder Mode &amp; True Redaction</h3>
+          <p>Bundle multiple independently signed <code>.folio</code> files untouched inside <code>attachments/</code> without breaking their signatures. Destructive redaction purges text and pixels cleanly.</p>
+        </article>
+        <article class="card">
+          <span class="tag-good">Science &amp; AI Pipelines</span>
+          <h3>Native LaTeX &amp; O(1) Spatial Index</h3>
+          <p><code>math</code> nodes carry canonical LaTeX alongside typeset glyphs. <code>index.json</code> lets search and RAG pipelines locate exact page numbers and millimeter bounding boxes without parsing graphics.</p>
+        </article>
+        <article class="card">
+          <span class="tag-good">CAD &amp; Commercial Print</span>
+          <h3>SI Millimeters, Layers &amp; CMYK</h3>
+          <p>Toggleable <code>#layer</code> directives, numeric architectural page <code>scale</code> (e.g., <code>1:50</code>), lossless <code>.cmyk</code> + ICC v2/v4 profiles, and driverless PWG 5102.4 (<code>RaS2</code>) print raster output.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Comparison -->
+  <section id="compare">
+    <div class="container">
+      <div class="section-kicker">Side by Side</div>
+      <h2>PDF vs. Folio</h2>
+      <p class="section-intro">
+        How Folio compares against legacy PDF across security, archival longevity, AI extraction, and implementation complexity.
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Capability</th>
+              <th>PDF (1993–Present)</th>
+              <th class="col-folio">Folio (.folio v1.0-rc1)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Container</td>
+              <td>Binary xref tables + incremental updates (shadow-attack surface)</td>
+              <td class="col-folio">Strict ISO/IEC 21320-1 ZIP (uncompressed <code>mimetype</code> first, sorted entries)</td>
+            </tr>
+            <tr>
+              <td>Executable Code</td>
+              <td>JavaScript, AcroForm scripts, launch actions</td>
+              <td class="col-folio"><strong>Zero executable code</strong> (declarative forms &amp; pure formulas only)</td>
+            </tr>
+            <tr>
+              <td>Text &amp; AI Readiness</td>
+              <td>Shattered glyph streams; vulnerable to invisible prompt injection</td>
+              <td class="col-folio">Mandatory <code>semantic.json</code> + <code>index.json</code> + Unicode NFC parity &amp; legibility rules</td>
+            </tr>
+            <tr>
+              <td>Mathematics</td>
+              <td>Positioned curves and uneditable glyphs</td>
+              <td class="col-folio">Native <code>math</code> nodes with canonical LaTeX source + vector typesetting</td>
+            </tr>
+            <tr>
+              <td>Signatures</td>
+              <td>Byte-range incremental updates (post-sign spoofing risk)</td>
+              <td class="col-folio">Catch-all SHA-256 <code>integrity.json</code> + detached Ed25519 (optional X.509, RFC 3161, OCSP/CRL)</td>
+            </tr>
+            <tr>
+              <td>Confidentiality</td>
+              <td>Honor-system DRM flags ("disable printing/copying")</td>
+              <td class="col-folio">Authenticated <code>.folio.enc</code> envelope (Argon2id + XChaCha20-Poly1305)</td>
+            </tr>
+            <tr>
+              <td>Multi-Doc Packets</td>
+              <td>Merging pages invalidates existing signatures</td>
+              <td class="col-folio"><strong>Binder mode</strong> (<code>attachments/*.folio</code>) keeps child signatures intact</td>
+            </tr>
+            <tr>
+              <td>Engineering / CAD</td>
+              <td>Complex Optional Content Group (OCG) trees</td>
+              <td class="col-folio">Simple <code>#layer &lt;name&gt;</code> directives + page <code>scale</code> + pure SI <code>mm</code> units</td>
+            </tr>
+            <tr>
+              <td>Reference Engine</td>
+              <td>300,000 – 1,500,000+ LOC</td>
+              <td class="col-folio"><strong>~4,500 LOC</strong> pure C++20 + C11 ABI, zero external dependencies</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Downloads & Releases -->
+  <section id="downloads">
+    <div class="container">
+      <div class="section-kicker">Downloads &amp; Latest Releases</div>
+      <h2>Get the Folio Reader frontend or the <code>libfolio</code> backend.</h2>
+      <p class="section-intro">
+        Download the latest official release directly from GitHub: install the native desktop reader on Linux with one click, or integrate the zero-dependency C++20/C11 reference library into your own apps.
+      </p>
+
+      <div class="grid-2">
+        <article class="card">
+          <span class="tag-good">FRONTEND · DESKTOP READER (LINUX) &amp; WEB</span>
+          <h3>Folio Reader (<code>v1.0.0</code>)</h3>
+          <p style="margin-bottom: 14px;">
+            Native GTK 4 desktop viewer for <code>.folio</code> and encrypted <code>.folio.enc</code> documents — includes pixel-exact rendering, spatial-index search, <code>#layer</code> toggles, semantic text/Markdown view, signature &amp; integrity inspection, the <code>folio</code> CLI, and official file icons &amp; MIME associations.
+          </p>
+          <p style="font-size: 0.86rem; color: var(--muted); margin-bottom: 18px;">
+            Built on <strong>Ubuntu 24.04 LTS (amd64)</strong> · Compatible with Ubuntu 24.04+, Linux Mint 22+, Pop!_OS 24.04+, and Debian 13+ (x86_64). On Windows or macOS, open <code>web/index.html</code> offline in any browser.
+          </p>
+          <div style="display: flex; flex-wrap: wrap; gap: 4px;">
+            <a class="btn btn-primary" style="padding: 9px 15px; font-size: 14px;" href="reader.html">Open Browser Reader</a>
+            <a class="btn btn-secondary" style="padding: 9px 15px; font-size: 14px;" href="https://github.com/wonky-broom/folio/releases/latest/download/folio-reader_1.0.0_amd64.deb" target="_blank" rel="noopener">Download .deb (amd64)</a>
+            <a class="btn btn-secondary" style="padding: 9px 15px; font-size: 14px;" href="https://github.com/wonky-broom/folio/releases/latest" target="_blank" rel="noopener">Release Notes ↗</a>
+          </div>
+        </article>
+
+        <article class="card">
+          <span class="lic-badge">BACKEND · C++20 LIBRARY, CLI &amp; ICONS</span>
+          <h3><code>libfolio</code> Reference Engine (<code>v1.0.0</code>)</h3>
+          <p style="margin-bottom: 14px;">
+            Zero-dependency C++20 static library with C11 ABI (<code>folio_c.h</code>), reference <code>folio</code> CLI, 90-check v1.0 conformance test suite, and official <code>.folio</code> / <code>.folio.enc</code> icons (SVG, Windows ICO, 512px PNG).
+          </p>
+          <p style="font-size: 0.86rem; color: var(--muted); margin-bottom: 18px;">
+            Builds cleanly on Linux, macOS, and Windows with any C++20 compiler (<code>g++</code> or <code>clang++</code>) — no external packages required.
+          </p>
+          <div style="display: flex; flex-wrap: wrap; gap: 4px;">
+            <a class="btn btn-primary" style="padding: 9px 15px; font-size: 14px;" href="https://github.com/wonky-broom/folio/releases/latest" target="_blank" rel="noopener">Latest Backend Release ↗</a>
+            <a class="btn btn-secondary" style="padding: 9px 15px; font-size: 14px;" href="https://github.com/wonky-broom/folio" target="_blank" rel="noopener">Browse Source on GitHub ↗</a>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Quick Start -->
+  <section id="quickstart" class="alt">
+    <div class="container">
+      <div class="section-kicker">Reference Implementation</div>
+      <h2>Build, sign, encrypt, and render in seconds.</h2>
+      <p class="section-intro">
+        <code>libfolio</code> compiles with any C++20 compiler (<code>g++</code> or <code>clang++</code>) and zero external dependencies, bundling audited Monocypher 4.0.2 cryptography, RFC 1951 DEFLATE, RFC 8785 JCS JSON, TrueType subsetting, LaTeX math typesetting, and a 2D software rasterizer.
+      </p>
+
+      <div class="code-block">
+        <div class="code-head">
+          <span>bash: libfolio CLI quick start</span>
+          <button class="copy-btn" type="button" onclick="copyQuickstart(this)">Copy</button>
+        </div>
+<pre id="qs-code"><span class="c-dim"># Clone and run the conformance &amp; security test suite</span>
+git clone https://github.com/wonky-broom/folio.git
+cd folio &amp;&amp; make all test
+
+<span class="c-dim"># Compile Markdown into a self-contained, font-subsetted .folio</span>
+./build/folio build SPEC.md spec.folio "Folio Working Group"
+
+<span class="c-dim"># Validate structure, SHA-256 integrity, text parity &amp; hidden-text rules</span>
+./build/folio validate spec.folio
+
+<span class="c-dim"># Sign with audited Ed25519 and optionally seal with Argon2id + XChaCha20-Poly1305</span>
+./build/folio keygen author.sk author.pk
+./build/folio sign spec.folio author.sk "Jane Doe &lt;jane@example.com&gt;" spec-signed.folio
+./build/folio encrypt spec-signed.folio spec-signed.folio.enc "my-secret-passphrase"
+
+<span class="c-dim"># Extract clean AI-ready text or render 300 DPI print raster</span>
+./build/folio text spec-signed.folio
+./build/folio render spec-signed.folio out/page 150
+./build/folio raster spec-signed.folio out/print.pwg 300</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- Governance & Licensing -->
+  <section id="governance">
+    <div class="container">
+      <div class="section-kicker">Open Standard &amp; Licensing</div>
+      <h2>Open to implement. Royalty-free by design.</h2>
+      <p class="section-intro">
+        Folio cleanly separates its specification license from its reference-implementation license so both independent implementers and enterprise teams can adopt it with confidence.
+      </p>
+
+      <div class="grid-2">
+        <article class="card">
+          <span class="lic-badge">CSL 1.0 · SPECIFICATION</span>
+          <h3>Community Specification License 1.0</h3>
+          <p>
+            <a href="https://github.com/wonky-broom/folio/blob/main/SPEC.md" target="_blank" rel="noopener"><code>SPEC.md</code></a>
+            is published under the
+            <a href="https://github.com/wonky-broom/folio/blob/main/SPEC-LICENSE.md" target="_blank" rel="noopener">Community Specification License 1.0</a>,
+            providing a perpetual, worldwide, royalty-free copyright and mutual patent license for all conformant implementations, and structured for clean submission to standards bodies (IANA / IETF / ISO).
+          </p>
+        </article>
+
+        <article class="card">
+          <span class="lic-badge">APACHE-2.0 · REFERENCE CODE</span>
+          <h3>Apache License, Version 2.0</h3>
+          <p>
+            <code>libfolio</code>, the <code>folio</code> CLI, the conformance test suite, and the offline browser/WASM viewer are licensed under the
+            <a href="https://github.com/wonky-broom/folio/blob/main/LICENSE" target="_blank" rel="noopener">Apache License 2.0</a>
+            with explicit patent protection. See
+            <a href="https://github.com/wonky-broom/folio/blob/main/NOTICE" target="_blank" rel="noopener"><code>NOTICE</code></a>
+            for attribution of vendored dependencies (Monocypher 4.0.2 &amp; stb).
+          </p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="container footer-inner">
+    <div>
+      <strong>Folio Document Standard</strong> · <code>v1.0-rc1</code> · <code>application/vnd.folio+zip</code> · Created by Robert Zamperoni
+    </div>
+    <div class="footer-links">
+      <a href="https://github.com/wonky-broom/folio/releases/latest" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/wonky-broom/folio/blob/main/SPEC.md" target="_blank" rel="noopener">Specification</a>
+      <a href="https://github.com/wonky-broom/folio/blob/main/SPEC-LICENSE.md" target="_blank" rel="noopener">CSL 1.0</a>
+      <a href="https://github.com/wonky-broom/folio/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
+      <a href="https://github.com/wonky-broom/folio" target="_blank" rel="noopener">GitHub Repository</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+function copyQuickstart(btn) {
+  var el = document.getElementById('qs-code');
+  if (!el || !navigator.clipboard) return;
+  navigator.clipboard.writeText(el.innerText).then(function() {
+    var prev = btn.textContent;
+    btn.textContent = 'Copied!';
+    setTimeout(function() { btn.textContent = prev; }, 1600);
+  });
+}
+</script>
+</body>
+</html>
