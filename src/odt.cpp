@@ -692,6 +692,32 @@ std::string trim_str(std::string_view s) {
     return std::string(s.substr(a, b - a));
 }
 
+std::string norm_heading_key(const std::string& s) {
+    std::string norm = trim_str(normalize_whitespace(s));
+    std::string out;
+    out.reserve(norm.size());
+    for (unsigned char c : norm) {
+        out.push_back(char(std::tolower(c)));
+    }
+    return out;
+}
+
+std::string extract_external_href(const XmlNode& n) {
+    if (!n.is_text && n.tag == "a") {
+        std::string h = trim_str(n.attr("href"));
+        if (h.rfind("https://", 0) == 0 || h.rfind("http://", 0) == 0 || h.rfind("mailto:", 0) == 0) {
+            return h;
+        }
+    }
+    for (const auto& ch : n.children) {
+        if (!ch.is_text) {
+            std::string h = extract_external_href(ch);
+            if (!h.empty()) return h;
+        }
+    }
+    return "";
+}
+
 std::string collect_plain_text(const XmlNode& n) {
     if (n.is_text) return n.text;
     if (n.tag == "s") {
@@ -905,6 +931,27 @@ struct OdtLayout {
     int next_id = 1;
     bool in_floating_frame = false;
     bool in_toc = false;
+
+    struct PendingTocLink {
+        size_t child_idx = 0;
+        std::string key;
+    };
+    std::map<std::string, std::string> heading_ids;
+    std::vector<PendingTocLink> pending_toc_links;
+
+    void resolve_toc_links() {
+        for (const auto& p : pending_toc_links) {
+            if (p.child_idx >= doc.semantic.children.size()) continue;
+            auto it = heading_ids.find(p.key);
+            if (it != heading_ids.end()) {
+                doc.semantic.children[p.child_idx].type = "link";
+                doc.semantic.children[p.child_idx].href = "#" + it->second;
+            } else {
+                doc.semantic.children[p.child_idx].type = "p";
+                doc.semantic.children[p.child_idx].href.reset();
+            }
+        }
+    }
 
     // Multi-column section layout state
     int col_count = 1;
@@ -1430,10 +1477,21 @@ struct OdtLayout {
         if (ch.tag == "h") {
             int lvl = std::clamp(std::atoi(ch.attr("outline-level", "1").c_str()), 1, 6);
             sn.type = "h" + std::to_string(lvl);
+            std::string hk = norm_heading_key(plain);
+            if (!hk.empty() && heading_ids.find(hk) == heading_ids.end()) {
+                heading_ids[hk] = nid;
+            }
         } else {
-            sn.type = (list_depth > 0) ? "item" : "p";
+            std::string ext_href = (!in_toc) ? extract_external_href(ch) : "";
+            if (!ext_href.empty() && list_depth == 0) {
+                sn.type = "link";
+                sn.href = ext_href;
+            } else {
+                sn.type = (list_depth > 0) ? "item" : "p";
+            }
         }
         sn.text = plain;
+        size_t sn_idx = doc.semantic.children.size();
         doc.semantic.children.push_back(std::move(sn));
 
         double indent = (list_depth > 0) ? (5.5 * double(list_depth)) : std::min(rs.margin_left_mm, box_w * 0.4);
@@ -1451,6 +1509,7 @@ struct OdtLayout {
                 std::string left_txt = runs_to_plain(left_runs);
                 std::string right_txt = runs_to_plain(right_runs);
                 if (!left_txt.empty() && !right_txt.empty()) {
+                    pending_toc_links.push_back(PendingTocLink{sn_idx, norm_heading_key(left_txt)});
                     double fsz = std::clamp(rs.font_size_mm, 2.8, 5.0);
                     double line_h = fsz * 1.55;
                     cur_y = y;
@@ -1556,6 +1615,7 @@ struct OdtLayout {
         struct CellData {
             std::vector<CellPara> paras;
             std::string full_text;
+            std::string href;
             int colspan = 1;
             double pad = 1.2;
             std::optional<std::array<double, 3>> bg;
@@ -1590,6 +1650,7 @@ struct OdtLayout {
                         cd.b_bot = cs.border_bottom;
                         cd.b_left = cs.border_left;
                         cd.b_right = cs.border_right;
+                        cd.href = extract_external_href(cell);
 
                         auto collect_cell_blocks = [&](const XmlNode& container, int ldepth, auto& cself) -> void {
                             for (const auto& p : container.children) {
@@ -1764,6 +1825,7 @@ struct OdtLayout {
                 cell_sem.id = cid;
                 cell_sem.type = (ri == 0 && cd.bg) ? "th" : "td";
                 cell_sem.text = cd.full_text;
+                if (!cd.href.empty()) cell_sem.href = cd.href;
                 tr.children.push_back(std::move(cell_sem));
 
                 // Draw each paragraph inside the cell using its real runs & alignment
@@ -2027,6 +2089,7 @@ Result<Document> import_odt_bytes(const uint8_t* data, size_t len, const OdtOpti
     if (body) {
         layout.process_block_children(*body, 0);
     }
+    layout.resolve_toc_links();
     while (layout.cur_page < max_anchored_page) {
         layout.new_page();
     }

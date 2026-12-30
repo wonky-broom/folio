@@ -157,6 +157,43 @@ std::string build_open_json(const ViewerSession& s, bool encrypted, size_t extra
     }
     o["pages"] = std::move(pages);
 
+    // Collect clickable hyperlinks (external https/mailto + internal #node_id jumps)
+    folio::JsonValue::Array links;
+    auto collect_links = [&](const folio::SemanticNode& n, auto& self_ref) -> void {
+        if (n.href && !n.href->empty()) {
+            auto it = d.index.nodes.find(n.id);
+            if (it != d.index.nodes.end()) {
+                int target_page = 0;
+                double target_y = 0.0;
+                if (n.href->size() > 1 && (*n.href)[0] == '#') {
+                    std::string tid = n.href->substr(1);
+                    auto tit = d.index.nodes.find(tid);
+                    if (tit != d.index.nodes.end() && !tit->second.empty()) {
+                        target_page = tit->second.front().page;
+                        target_y = tit->second.front().y;
+                    }
+                }
+                for (const auto& sp : it->second) {
+                    folio::JsonValue::Object lo;
+                    lo["page"] = sp.page;
+                    lo["x"] = sp.x;
+                    lo["y"] = sp.y;
+                    lo["w"] = sp.w;
+                    lo["h"] = sp.h;
+                    lo["href"] = *n.href;
+                    if (target_page > 0) {
+                        lo["target_page"] = target_page;
+                        lo["target_y"] = target_y;
+                    }
+                    links.emplace_back(std::move(lo));
+                }
+            }
+        }
+        for (const auto& ch : n.children) self_ref(ch, self_ref);
+    };
+    collect_links(d.semantic, collect_links);
+    o["links"] = std::move(links);
+
     std::set<std::string> layers;
     for (const auto& pg : d.pages) {
         for (const auto& op : pg.ops) {

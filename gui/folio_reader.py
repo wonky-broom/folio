@@ -1465,6 +1465,10 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
             drag_g.connect("drag-end", self._on_drag_end, idx)
             pic.add_controller(drag_g)
 
+            motion_c = Gtk.EventControllerMotion()
+            motion_c.connect("motion", self._on_page_motion, idx)
+            pic.add_controller(motion_c)
+
             self.pages_canvas_box.append(pic)
             self.page_pictures.append(pic)
 
@@ -2058,6 +2062,65 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
                 return 1
         return 0
 
+    def _hit_test_link(self, page_idx: int, mx_mm: float, my_mm: float) -> dict | None:
+        if not self.doc_info:
+            return None
+        page_1idx = page_idx + 1
+        for lnk in self.doc_info.get("links", []):
+            if lnk.get("page") != page_1idx:
+                continue
+            x0 = lnk.get("x", 0.0)
+            y0 = lnk.get("y", 0.0)
+            w = lnk.get("w", 0.0)
+            h = lnk.get("h", 0.0)
+            if x0 - 1.0 <= mx_mm <= x0 + w + 1.0 and y0 - 1.0 <= my_mm <= y0 + h + 1.0:
+                return lnk
+        return None
+
+    def _on_page_motion(self, _ctrl, x, y, page_idx: int):
+        if not self.doc_info or not (0 <= page_idx < len(self.page_pictures)):
+            return
+        if self.active_tool != "select":
+            return
+        mx, my = self._px_to_mm(x, y)
+        lnk = self._hit_test_link(page_idx, mx, my)
+        pic = self.page_pictures[page_idx]
+        if lnk is not None:
+            pic.set_cursor(Gdk.Cursor.new_from_name("pointer"))
+            tp = lnk.get("target_page")
+            if tp:
+                self._set_status(f"Click to jump to Page {tp}")
+            else:
+                self._set_status(f"Click to open {lnk.get('href', '')}")
+        else:
+            pic.set_cursor(Gdk.Cursor.new_from_name("default"))
+
+    def _activate_link(self, lnk: dict):
+        href = lnk.get("href", "")
+        tp = lnk.get("target_page")
+        if href.startswith("#") and tp:
+            pidx = max(0, min(len(self.page_pictures) - 1, int(tp) - 1))
+            self._ensure_page_rendered(pidx)
+            y_target = 0.0
+            for i in range(pidx):
+                h = self.page_pictures[i].get_height() or self.page_pictures[i].get_size_request()[1]
+                y_target += h + 20.0
+            ty_mm = float(lnk.get("target_y", 0.0))
+            y_target += max(0.0, (ty_mm - 12.0) * self._px_per_mm)
+            vadj = self.canvas_scroll.get_vadjustment()
+            if vadj:
+                self._programmatic_scroll = True
+                vadj.set_value(y_target)
+                GLib.idle_add(lambda: (setattr(self, "_programmatic_scroll", False), False)[1])
+            self.current_page = pidx
+            self._set_status(f"Jumped to Page {tp}")
+        elif href.startswith(("https://", "http://", "mailto:")):
+            try:
+                Gio.AppInfo.launch_default_for_uri(href, None)
+                self._set_status(f"Opened {href}")
+            except Exception as exc:
+                self._set_status(f"Could not open link: {exc}")
+
     def _on_page_click(self, _gesture, n_press, x, y, page_idx: int):
         if not self.doc_info or self.active_tool != "select":
             return
@@ -2086,6 +2149,11 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
             self.selected_markup = hit
             self.editing_markup = -1
             self._update_markup_buttons()
+            if hit < 0:
+                lnk = self._hit_test_link(page_idx, mx, my)
+                if lnk is not None:
+                    self._activate_link(lnk)
+                    return
 
         if prev_pg >= 0 and prev_pg != page_idx:
             self._composite_page(prev_pg)
