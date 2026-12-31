@@ -224,9 +224,55 @@ std::string build_open_json(const ViewerSession& s, bool encrypted, size_t extra
         } else {
             so["scope"] = std::string("document");
         }
+        if (sr.value().field_id) so["field_id"] = *sr.value().field_id;
+        if (!sr.value().witness_of.empty()) {
+            folio::JsonValue::Array wo;
+            for (const auto& h : sr.value().witness_of) wo.emplace_back(h);
+            so["witness_of"] = std::move(wo);
+        }
+        // Only expose visual ink when archive validation passed (SPEC §11: never render unverified ink)
+        if (s.report.valid() && !sr.value().ink.empty()) {
+            folio::JsonValue::Array strokes;
+            for (const auto& stroke : sr.value().ink) {
+                folio::JsonValue::Array pts;
+                for (const auto& pt : stroke) {
+                    folio::JsonValue::Array xy;
+                    xy.emplace_back(pt[0]);
+                    xy.emplace_back(pt[1]);
+                    pts.emplace_back(std::move(xy));
+                }
+                strokes.emplace_back(std::move(pts));
+            }
+            so["ink"] = std::move(strokes);
+        }
         sigs.emplace_back(std::move(so));
     }
     o["signatures"] = std::move(sigs);
+
+    folio::JsonValue::Array form_fields;
+    if (d.forms) {
+        for (const auto& f : d.forms->fields) {
+            folio::JsonValue::Object fo;
+            fo["id"] = f.id;
+            fo["type"] = f.type;
+            fo["page"] = f.page;
+            folio::JsonValue::Array bb;
+            for (double v : f.bbox) bb.emplace_back(v);
+            fo["bbox"] = std::move(bb);
+            fo["required"] = f.required;
+            if (f.min_val) fo["min_val"] = *f.min_val;
+            if (f.max_val) fo["max_val"] = *f.max_val;
+            if (f.max_length) fo["max_length"] = *f.max_length;
+            if (f.formula) fo["formula"] = *f.formula;
+            if (!f.options.empty()) {
+                folio::JsonValue::Array opts;
+                for (const auto& opv : f.options) opts.emplace_back(opv);
+                fo["options"] = std::move(opts);
+            }
+            form_fields.emplace_back(std::move(fo));
+        }
+    }
+    o["forms"] = std::move(form_fields);
 
     folio::JsonValue::Array atts;
     for (const auto& [ap, abytes] : d.attachments) {
@@ -688,6 +734,160 @@ const char* folio_viewer_import_odt(void* handle, const char* odt_path, const ch
     auto res = folio::import_odt_file(odt_path);
     if (!res) return return_error(s, res.error().code + ": " + res.error().message);
     s->doc = std::make_unique<folio::Document>(std::move(res.value()));
+    return save_and_refresh(s, out_path);
+}
+
+const char* folio_viewer_eval_forms(void* handle, const char* values_json) {
+    auto* s = static_cast<ViewerSession*>(handle);
+    if (!s || !s->doc || !s->doc->forms) {
+        return R"({"ok":false,"error":"Document has no forms schema"})";
+    }
+    std::map<std::string, std::string> text_vals;
+    if (values_json && values_json[0]) {
+        auto pj = folio::JsonValue::parse(values_json);
+        if (pj && pj.value().is_object()) {
+            for (const auto& [k, v] : pj.value().as_object()) {
+                if (v.is_string()) text_vals[k] = v.as_string();
+                else if (v.is_number()) text_vals[k] = std::to_string(v.as_number());
+                else if (v.is_bool()) text_vals[k] = v.as_bool() ? "true" : "false";
+            }
+        }
+    }
+    std::map<std::string, double> computed;
+    auto rep = folio::validate_form_values(*s->doc->forms, text_vals, &computed);
+
+    folio::JsonValue::Object out;
+    out["ok"] = true;
+    out["valid"] = rep.valid();
+    folio::JsonValue::Object comp_obj;
+    for (const auto& [k, v] : computed) comp_obj[k] = v;
+    out["computed"] = std::move(comp_obj);
+    folio::JsonValue::Array errs;
+    for (const auto& iss : rep.issues) {
+        folio::JsonValue::Object eo;
+        eo["code"] = iss.code;
+        eo["message"] = iss.message;
+        errs.emplace_back(std::move(eo));
+    }
+    out["errors"] = std::move(errs);
+    s->last_json = folio::JsonValue(std::move(out)).dump_canonical();
+    return s->last_json.c_str();
+}
+
+const char* folio_viewer_flatten_forms(void* handle, const char* values_json, const char* out_path) {
+    auto* s = static_cast<ViewerSession*>(handle);
+    if (!s || !s->doc || !s->doc->forms || !out_path) {
+        return R"({"ok":false,"error":"No form schema or invalid output path"})";
+    }
+    std::map<std::string, std::string> text_vals;
+    if (values_json && values_json[0]) {
+        auto pj = folio::JsonValue::parse(values_json);
+        if (pj && pj.value().is_object()) {
+            for (const auto& [k, v] : pj.value().as_object()) {
+                if (v.is_string()) text_vals[k] = v.as_string();
+                else if (v.is_number()) text_vals[k] = std::to_string(v.as_number());
+                else if (v.is_bool()) text_vals[k] = v.as_bool() ? "true" : "false";
+            }
+        }
+    }
+    std::map<std::string, double> computed;
+    auto rep = folio::validate_form_values(*s->doc->forms, text_vals, &computed);
+    (void)rep;
+
+    auto& doc = *s->doc;
+    std::string fid = doc.manifest.fonts.empty() ? "f_body" : doc.manifest.fonts.begin()->first;
+    if (doc.manifest.fonts.count("f_mono")) fid = "f_mono";
+    else if (doc.manifest.fonts.count("f_body")) fid = "f_body";
+
+    std::vector<folio::FormField> remaining_sig_boxes;
+    int next_nid = 1;
+    for (const auto& f : doc.forms->fields) {
+        if (f.type == "signature_box") {
+            remaining_sig_boxes.push_back(f);
+            continue;
+        }
+        int pidx = f.page - 1;
+        if (pidx < 0 || size_t(pidx) >= doc.pages.size()) continue;
+
+        std::string display;
+        if (f.formula && computed.count(f.id)) {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "%.2f", computed[f.id]);
+            display = buf;
+        } else if (f.type == "checkbox") {
+            auto it = text_vals.find(f.id);
+            bool chk = (it != text_vals.end() && (it->second == "true" || it->second == "1" || it->second == "X"));
+            display = chk ? "X" : "";
+        } else if (auto it = text_vals.find(f.id); it != text_vals.end()) {
+            display = it->second;
+        }
+
+        auto& pg = doc.pages[size_t(pidx)];
+        double x = f.bbox[0], y = f.bbox[1], w = f.bbox[2], h = f.bbox[3];
+        // Clean white cover inside the field box border
+        pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::Artifact, 0, "bg", "", {}, {}});
+        pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::Fill, 0, "", "", {1.0, 1.0, 1.0, 1.0}, {}});
+        pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::BeginPath, 0, "", "", {}, {}});
+        pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::Rect, 0, "", "", {x + 0.4, y + 0.4, std::max(1.0, w - 0.8), std::max(1.0, h - 0.8)}, {}});
+        pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::DoFill, 0, "", "", {}, {}});
+
+        if (!display.empty()) {
+            std::string nid = "form_" + f.id + "_" + std::to_string(next_nid++);
+            while (doc.index.nodes.count(nid)) nid += "x";
+            folio::SemanticNode sn;
+            sn.id = nid;
+            sn.type = "p";
+            sn.text = display;
+            doc.semantic.children.push_back(std::move(sn));
+            double fsz = std::clamp(h * 0.45, 2.6, 4.2);
+            double tx = (f.type == "checkbox") ? (x + w * 0.25) : (x + 2.0);
+            double ty = y + h * 0.72;
+            pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::Node, 0, nid, "", {}, {}});
+            pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::Font, 0, fid, "", {fsz}, {}});
+            pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::Fill, 0, "", "", {0.06, 0.10, 0.18, 1.0}, {}});
+            pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::Text, 0, "", display, {tx, ty}, {}});
+            doc.index.nodes[nid].push_back(folio::NodeSpan{f.page, x, y, w, h});
+        }
+    }
+
+    if (remaining_sig_boxes.empty()) {
+        doc.forms.reset();
+    } else {
+        doc.forms->fields = std::move(remaining_sig_boxes);
+    }
+    doc.signatures.clear();
+    doc.data_files.erase("data/source.md");
+    return save_and_refresh(s, out_path);
+}
+
+const char* folio_viewer_sign_field(void* handle, const char* sk_path, const char* signer_name,
+                                    const char* field_id, const char* ink_json, const char* out_path) {
+    auto* s = static_cast<ViewerSession*>(handle);
+    if (!s || !s->doc || !sk_path || !signer_name || !field_id || !ink_json || !out_path) {
+        return R"({"ok":false,"error":"Invalid arguments"})";
+    }
+    auto kp_res = folio::Ed25519KeyPair::load_secret_key_file(sk_path);
+    if (!kp_res) return return_error(s, kp_res.error().code + ": " + kp_res.error().message);
+
+    auto pj = folio::JsonValue::parse(ink_json);
+    if (!pj || !pj.value().is_array()) return return_error(s, "Invalid ink strokes JSON");
+    std::vector<std::vector<std::array<double, 2>>> ink;
+    for (const auto& sv : pj.value().as_array()) {
+        if (!sv.is_array()) continue;
+        std::vector<std::array<double, 2>> stroke;
+        for (const auto& pt : sv.as_array()) {
+            if (pt.is_array() && pt.as_array().size() >= 2 && pt.as_array()[0].is_number() && pt.as_array()[1].is_number()) {
+                stroke.push_back({std::clamp(pt.as_array()[0].as_number(), 0.0, 1.0),
+                                  std::clamp(pt.as_array()[1].as_number(), 0.0, 1.0)});
+            }
+        }
+        if (stroke.size() >= 2) ink.push_back(std::move(stroke));
+    }
+    if (ink.empty()) return return_error(s, "Please draw a signature before signing");
+
+    folio::Ed25519Signer signer(kp_res.value());
+    auto st = s->doc->sign_field(signer, signer_name, now_utc_iso(), field_id, ink);
+    if (!st) return return_error(s, st.error().code + ": " + st.error().message);
     return save_and_refresh(s, out_path);
 }
 

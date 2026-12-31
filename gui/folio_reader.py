@@ -269,6 +269,20 @@ class FolioEngine:
         ]
         self._lib.folio_viewer_import_odt.restype = ctypes.c_char_p
 
+        self._lib.folio_viewer_eval_forms.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        self._lib.folio_viewer_eval_forms.restype = ctypes.c_char_p
+
+        self._lib.folio_viewer_flatten_forms.argtypes = [
+            ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p
+        ]
+        self._lib.folio_viewer_flatten_forms.restype = ctypes.c_char_p
+
+        self._lib.folio_viewer_sign_field.argtypes = [
+            ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p,
+            ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p
+        ]
+        self._lib.folio_viewer_sign_field.restype = ctypes.c_char_p
+
         self._lib.folio_viewer_last_error.argtypes = [ctypes.c_void_p]
         self._lib.folio_viewer_last_error.restype = ctypes.c_char_p
 
@@ -377,6 +391,29 @@ class FolioEngine:
     def import_odt(self, odt_path: str, out_path: str) -> dict:
         raw = self._lib.folio_viewer_import_odt(
             self._handle, odt_path.encode("utf-8"), out_path.encode("utf-8")
+        )
+        return json.loads(raw.decode("utf-8"))
+
+    def eval_forms(self, values: dict[str, str]) -> dict:
+        raw = self._lib.folio_viewer_eval_forms(
+            self._handle, json.dumps(values).encode("utf-8")
+        )
+        return json.loads(raw.decode("utf-8"))
+
+    def flatten_forms(self, values: dict[str, str], out_path: str) -> dict:
+        raw = self._lib.folio_viewer_flatten_forms(
+            self._handle, json.dumps(values).encode("utf-8"), out_path.encode("utf-8")
+        )
+        return json.loads(raw.decode("utf-8"))
+
+    def sign_field(self, sk_path: str, signer: str, field_id: str, ink: list, out_path: str) -> dict:
+        raw = self._lib.folio_viewer_sign_field(
+            self._handle,
+            sk_path.encode("utf-8"),
+            signer.encode("utf-8"),
+            field_id.encode("utf-8"),
+            json.dumps(ink).encode("utf-8"),
+            out_path.encode("utf-8"),
         )
         return json.loads(raw.decode("utf-8"))
 
@@ -497,6 +534,9 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
 
         # Folio Studio live markups & interactive continuous-page state
         self.markups: list[dict] = []
+        self.form_values: dict[str, str] = {}
+        self.form_computed: dict[str, float] = {}
+        self.form_errors: list[dict] = []
         self.selected_markup: int = -1
         self.editing_markup: int = -1
         self.show_overlays: bool = True
@@ -841,6 +881,26 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
         self.studiobar.append(self.btn_sign)
 
         root.append(self.studiobar)
+
+        # Interactive Zero-JS Form Bar (shown only when document has forms/schema.json)
+        self.form_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.form_bar.set_margin_start(12)
+        self.form_bar.set_margin_end(12)
+        self.form_bar.set_margin_top(4)
+        self.form_bar.set_margin_bottom(4)
+        self.form_bar_lbl = Gtk.Label(
+            label="Interactive Zero-JS Form — click any highlighted field to edit, or click a signature box to sign in-box"
+        )
+        self.form_bar_lbl.set_xalign(0)
+        self.form_bar_lbl.set_hexpand(True)
+        self.form_bar.append(self.form_bar_lbl)
+        self.btn_flatten_form = Gtk.Button(label="Flatten Form Values")
+        self.btn_flatten_form.add_css_class("suggested-action")
+        self.btn_flatten_form.set_tooltip_text("Bake filled form values permanently into the page & semantic.json")
+        self.btn_flatten_form.connect("clicked", lambda _b: self._on_flatten_forms())
+        self.form_bar.append(self.btn_flatten_form)
+        self.form_bar.set_visible(False)
+        root.append(self.form_bar)
 
         # Main Stack
         self.root_stack = Gtk.Stack()
@@ -1363,6 +1423,17 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
         self.current_page = max(0, min(self.current_page, max(0, n_pages - 1))) if keep_page else 0
         self.hidden_layers.clear()
         self.markups = list(info.get("markups", []))
+        self.form_values = {}
+        self.form_computed = {}
+        self.form_errors = []
+        has_forms = bool(info.get("forms"))
+        self.form_bar.set_visible(has_forms)
+        if has_forms:
+            editable_cnt = sum(1 for f in info.get("forms", []) if f.get("type") != "signature_box")
+            self.btn_flatten_form.set_visible(editable_cnt > 0)
+            self.form_bar_lbl.set_label(
+                f"Interactive Zero-JS Form ({len(info.get('forms', []))} fields) — click any field to edit or signature box to draw & sign"
+            )
         self.selected_markup = -1
         self.editing_markup = -1
         self._update_markup_buttons()
@@ -1933,9 +2004,13 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
         _key, buf, w, h = self._page_cache[page_idx]
         page_1idx = page_idx + 1
         has_drag = self._drag_page == page_idx and self._drag_start_mm is not None and self.active_tool != "select"
+        has_forms_on_page = bool(self.doc_info) and any(
+            f.get("page") == page_1idx for f in self.doc_info.get("forms", [])
+        )
         need_pil = HAS_PIL and (
             any(m.get("page") == page_1idx for m in self.search_matches)
             or (self.show_overlays and any(m.get("page") == page_1idx for m in self.markups))
+            or has_forms_on_page
             or has_drag
         )
         if need_pil:
@@ -1943,6 +2018,57 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
             overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
             draw = ImageDraw.Draw(overlay)
             ppm = self._px_per_mm
+
+            # Interactive Zero-JS Form Fields & Verified Bound Signature Ink
+            if has_forms_on_page:
+                sigs_by_field = {}
+                for sg in self.doc_info.get("signatures", []):
+                    if sg.get("field_id") and sg.get("ink"):
+                        sigs_by_field[sg["field_id"]] = sg
+                for fld in self.doc_info.get("forms", []):
+                    if fld.get("page") != page_1idx:
+                        continue
+                    fid = fld.get("id", "")
+                    ftype = fld.get("type", "text")
+                    bx, by, bw, bh = fld.get("bbox", [0, 0, 0, 0])
+                    x0, y0 = int(bx * ppm), int(by * ppm)
+                    x1, y1 = int((bx + bw) * ppm), int((by + bh) * ppm)
+                    if ftype == "signature_box":
+                        bound = sigs_by_field.get(fid)
+                        if bound:
+                            draw.rectangle([x0, y0, x1, y1], fill=(240, 253, 244, 150), outline=(21, 128, 61, 230), width=2)
+                            for stroke in bound.get("ink", []):
+                                if len(stroke) >= 2:
+                                    pts = [(x0 + p[0] * (x1 - x0), y0 + p[1] * (y1 - y0)) for p in stroke]
+                                    draw.line(pts, fill=(18, 38, 118, 255), width=max(2, int(0.55 * ppm)), joint="curve")
+                            fnt = _load_pil_font(max(9, int(2.3 * ppm)))
+                            draw.text((x0 + 4, max(y0 + 2, y1 - int(3.4 * ppm))), f"Signed: {bound.get('signer', '')[:34]}", fill=(21, 128, 61, 235), font=fnt)
+                        else:
+                            draw.rectangle([x0, y0, x1, y1], fill=(254, 249, 195, 110), outline=(37, 99, 235, 220), width=2)
+                            fnt = _load_pil_font(max(10, int(2.8 * ppm)))
+                            draw.text((x0 + 6, y0 + 5), "Click to Draw & Sign (Ed25519)", fill=(29, 78, 216, 235), font=fnt)
+                    elif fld.get("formula"):
+                        if fid in self.form_computed:
+                            draw.rectangle([x0 + 1, y0 + 1, x1 - 1, y1 - 1], fill=(236, 253, 245, 245), outline=(16, 185, 129, 220), width=2)
+                            fnt = _load_pil_font(max(10, int(bh * 0.45 * ppm)))
+                            draw.text((x0 + 5, y0 + max(2, int(bh * 0.22 * ppm))), f"{self.form_computed[fid]:,.2f}", fill=(6, 95, 70, 255), font=fnt)
+                        else:
+                            draw.rectangle([x0, y0, x1, y1], fill=(16, 185, 129, 25), outline=(16, 185, 129, 140), width=1)
+                    elif ftype == "checkbox":
+                        if fid in self.form_values:
+                            draw.rectangle([x0 + 1, y0 + 1, x1 - 1, y1 - 1], fill=(255, 255, 255, 245), outline=(37, 99, 235, 220), width=2)
+                            if self.form_values[fid] == "true":
+                                draw.line([(x0 + 3, y0 + 3), (x1 - 3, y1 - 3)], fill=(29, 78, 216, 255), width=2)
+                                draw.line([(x0 + 3, y1 - 3), (x1 - 3, y0 + 3)], fill=(29, 78, 216, 255), width=2)
+                        else:
+                            draw.rectangle([x0, y0, x1, y1], fill=(37, 99, 235, 25), outline=(37, 99, 235, 160), width=1)
+                    else:
+                        if fid in self.form_values:
+                            draw.rectangle([x0 + 1, y0 + 1, x1 - 1, y1 - 1], fill=(255, 255, 255, 248), outline=(37, 99, 235, 220), width=2)
+                            fnt = _load_pil_font(max(10, int(bh * 0.45 * ppm)))
+                            draw.text((x0 + 5, y0 + max(2, int(bh * 0.22 * ppm))), self.form_values[fid], fill=(15, 23, 42, 255), font=fnt)
+                        else:
+                            draw.rectangle([x0, y0, x1, y1], fill=(37, 99, 235, 28), outline=(37, 99, 235, 160), width=1)
 
             for idx, m in enumerate(self.search_matches):
                 if m.get("page") != page_1idx:
@@ -2069,6 +2195,18 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
                 return 1
         return 0
 
+    def _hit_test_form_field(self, page_idx: int, mx_mm: float, my_mm: float) -> dict | None:
+        if not self.doc_info:
+            return None
+        page_1idx = page_idx + 1
+        for fld in self.doc_info.get("forms", []):
+            if fld.get("page") != page_1idx:
+                continue
+            bx, by, bw, bh = fld.get("bbox", [0, 0, 0, 0])
+            if bx - 1.0 <= mx_mm <= bx + bw + 1.0 and by - 1.0 <= my_mm <= by + bh + 1.0:
+                return fld
+        return None
+
     def _hit_test_link(self, page_idx: int, mx_mm: float, my_mm: float) -> dict | None:
         if not self.doc_info:
             return None
@@ -2090,8 +2228,18 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
         if self.active_tool != "select":
             return
         mx, my = self._px_to_mm(x, y)
-        lnk = self._hit_test_link(page_idx, mx, my)
+        fld = self._hit_test_form_field(page_idx, mx, my)
         pic = self.page_pictures[page_idx]
+        if fld is not None:
+            pic.set_cursor(Gdk.Cursor.new_from_name("pointer"))
+            if fld.get("type") == "signature_box":
+                self._set_status(f"Click to draw & cryptographically sign inside '{fld.get('id')}'")
+            elif fld.get("formula"):
+                self._set_status(f"Calculated field '{fld.get('id')}' = {fld.get('formula')} (auto-updated)")
+            else:
+                self._set_status(f"Click to edit form field '{fld.get('id')}' ({fld.get('type')})")
+            return
+        lnk = self._hit_test_link(page_idx, mx, my)
         if lnk is not None:
             pic.set_cursor(Gdk.Cursor.new_from_name("pointer"))
             tp = lnk.get("target_page")
@@ -2157,6 +2305,10 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
             self.editing_markup = -1
             self._update_markup_buttons()
             if hit < 0:
+                fld = self._hit_test_form_field(page_idx, mx, my)
+                if fld is not None:
+                    self._activate_form_field(fld, page_idx)
+                    return
                 lnk = self._hit_test_link(page_idx, mx, my)
                 if lnk is not None:
                     self._activate_link(lnk)
@@ -2768,6 +2920,228 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
             else:
                 self._show_message("Export Failed", self.engine.last_error(), error=True)
         self._choose_save_folio("Export Current Page as PNG", f"{stem}-page-{self.current_page + 1:04d}.png", do_png)
+
+    # ---------- Interactive Zero-JS Form Filling & In-Box Ink Signing ----------
+    def _recalc_forms(self, page_idx: int):
+        res = self.engine.eval_forms(self.form_values)
+        if res.get("ok"):
+            self.form_computed = res.get("computed", {})
+            self.form_errors = res.get("errors", [])
+            if self.form_errors:
+                self.form_bar_lbl.set_label(
+                    f"Form: {len(self.form_errors)} validation notice(s) — {self.form_errors[0].get('message', '')}"
+                )
+            else:
+                self.form_bar_lbl.set_label(
+                    "Form valid — all zero-JS calculated formulas up to date. Click Flatten Form Values to bake in."
+                )
+        for p in range(len(self.page_pictures)):
+            if p in self._page_cache:
+                self._composite_page(p)
+
+    def _activate_form_field(self, fld: dict, page_idx: int):
+        fid = fld.get("id", "")
+        ftype = fld.get("type", "text")
+        if ftype == "signature_box":
+            self._open_signature_pad_dialog(fid)
+            return
+        if fld.get("formula"):
+            self._set_status(f"'{fid}' is auto-calculated by formula: {fld.get('formula')}")
+            return
+        if ftype == "checkbox":
+            cur = self.form_values.get(fid, "false")
+            self.form_values[fid] = "false" if cur == "true" else "true"
+            self._recalc_forms(page_idx)
+            self._set_status(f"Toggled '{fid}' -> {self.form_values[fid]}")
+            return
+
+        dlg = Gtk.Window(title=f"Edit Field: {fid}", transient_for=self, modal=True)
+        dlg.set_default_size(360, 140)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(14)
+        box.set_margin_bottom(14)
+        box.set_margin_start(16)
+        box.set_margin_end(16)
+        dlg.set_child(box)
+
+        lbl = Gtk.Label(label=f"Enter value for {fid} ({ftype}):", xalign=0)
+        box.append(lbl)
+
+        opts = fld.get("options", [])
+        if ftype == "choice" and opts:
+            widget = Gtk.DropDown.new_from_strings(opts)
+            if self.form_values.get(fid) in opts:
+                widget.set_selected(opts.index(self.form_values[fid]))
+        else:
+            widget = Gtk.Entry()
+            widget.set_text(self.form_values.get(fid, ""))
+            widget.set_activates_default(True)
+        box.append(widget)
+
+        brow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        brow.set_halign(Gtk.Align.END)
+        b_c = Gtk.Button(label="Cancel")
+        b_ok = Gtk.Button(label="Apply")
+        b_ok.add_css_class("suggested-action")
+        brow.append(b_c)
+        brow.append(b_ok)
+        box.append(brow)
+        dlg.set_default_widget(b_ok)
+
+        def on_apply(_b=None):
+            if ftype == "choice" and opts:
+                sel = widget.get_selected()
+                val = opts[sel] if 0 <= sel < len(opts) else ""
+            else:
+                val = widget.get_text().strip()
+            self.form_values[fid] = val
+            dlg.close()
+            self._recalc_forms(page_idx)
+            self._set_status(f"Updated '{fid}' = {val}")
+
+        b_c.connect("clicked", lambda _b: dlg.close())
+        b_ok.connect("clicked", on_apply)
+        dlg.present()
+
+    def _open_signature_pad_dialog(self, field_id: str):
+        dlg = Gtk.Window(title=f"Sign in Box: {field_id} (Ed25519)", transient_for=self, modal=True)
+        dlg.set_default_size(480, 360)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(14)
+        box.set_margin_bottom(14)
+        box.set_margin_start(16)
+        box.set_margin_end(16)
+        dlg.set_child(box)
+
+        box.append(Gtk.Label(label="Draw your signature below (cryptographically bound inside this box):", xalign=0))
+
+        strokes: list[list[list[float]]] = []
+        cur_stroke: list[list[float]] = []
+
+        pad = Gtk.DrawingArea()
+        pad.set_content_width(440)
+        pad.set_content_height(140)
+        pad.add_css_class("card")
+
+        def draw_pad(_area, cr, width, height):
+            cr.set_source_rgb(1.0, 1.0, 0.97)
+            cr.rectangle(0, 0, width, height)
+            cr.fill()
+            cr.set_source_rgb(0.75, 0.80, 0.88)
+            cr.set_line_width(1.0)
+            cr.rectangle(0.5, 0.5, width - 1, height - 1)
+            cr.stroke()
+            cr.set_source_rgb(0.08, 0.16, 0.48)
+            cr.set_line_width(2.4)
+            for s in strokes + ([cur_stroke] if len(cur_stroke) >= 2 else []):
+                if len(s) < 2:
+                    continue
+                cr.move_to(s[0][0] * width, s[0][1] * height)
+                for pt in s[1:]:
+                    cr.line_to(pt[0] * width, pt[1] * height)
+                cr.stroke()
+
+        pad.set_draw_func(draw_pad)
+
+        drag = Gtk.GestureDrag()
+        drag.set_button(1)
+        start_xy = [0.0, 0.0]
+
+        def on_b(_g, sx, sy):
+            w = max(1, pad.get_width())
+            h = max(1, pad.get_height())
+            start_xy[0], start_xy[1] = sx, sy
+            cur_stroke.clear()
+            cur_stroke.append([max(0.0, min(1.0, sx / w)), max(0.0, min(1.0, sy / h))])
+            pad.queue_draw()
+
+        def on_u(_g, ox, oy):
+            w = max(1, pad.get_width())
+            h = max(1, pad.get_height())
+            x = max(0.0, min(1.0, (start_xy[0] + ox) / w))
+            y = max(0.0, min(1.0, (start_xy[1] + oy) / h))
+            cur_stroke.append([x, y])
+            pad.queue_draw()
+
+        def on_e(_g, _ox, _oy):
+            if len(cur_stroke) >= 2:
+                strokes.append(list(cur_stroke))
+            cur_stroke.clear()
+            pad.queue_draw()
+
+        drag.connect("drag-begin", on_b)
+        drag.connect("drag-update", on_u)
+        drag.connect("drag-end", on_e)
+        pad.add_controller(drag)
+        box.append(pad)
+
+        e_signer = Gtk.Entry()
+        e_signer.set_placeholder_text("Signer Name <email@example.com>")
+        e_signer.set_text(os.environ.get("USER", "Signer"))
+        box.append(e_signer)
+
+        krow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        e_key = Gtk.Entry()
+        e_key.set_hexpand(True)
+        e_key.set_text(str(Path.home() / ".folio_ed25519.sk"))
+        b_gen = Gtk.Button(label="New Key")
+        def on_gen(_b):
+            sk = e_key.get_text().strip() or str(Path.home() / ".folio_ed25519.sk")
+            pk = sk[:-3] + ".pk" if sk.endswith(".sk") else sk + ".pk"
+            if self.engine.keygen(sk, pk):
+                self._set_status(f"Generated Ed25519 keypair -> {sk}")
+        b_gen.connect("clicked", on_gen)
+        krow.append(e_key)
+        krow.append(b_gen)
+        box.append(krow)
+
+        brow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        brow.set_halign(Gtk.Align.END)
+        b_clr = Gtk.Button(label="Clear")
+        b_c = Gtk.Button(label="Cancel")
+        b_sign = Gtk.Button(label="Sign in Box")
+        b_sign.add_css_class("suggested-action")
+        brow.append(b_clr)
+        brow.append(b_c)
+        brow.append(b_sign)
+        box.append(brow)
+
+        b_clr.connect("clicked", lambda _b: (strokes.clear(), cur_stroke.clear(), pad.queue_draw()))
+        b_c.connect("clicked", lambda _b: dlg.close())
+
+        def do_sign(_b):
+            if not strokes:
+                self._show_message("Draw Signature", "Please draw your signature in the pad first.", error=True)
+                return
+            sk = e_key.get_text().strip()
+            signer = e_signer.get_text().strip() or "Signer"
+            if not os.path.isfile(sk):
+                pk = sk[:-3] + ".pk" if sk.endswith(".sk") else sk + ".pk"
+                self.engine.keygen(sk, pk)
+            out_path = self.current_path or str(Path.home() / "signed.folio")
+            res = self.engine.sign_field(sk, signer, field_id, strokes, out_path)
+            dlg.close()
+            if res.get("ok"):
+                self._apply_doc_info(res, out_path, keep_page=True)
+                self._set_status(f"Signed inside '{field_id}' with Ed25519 + bound ink -> {os.path.basename(out_path)}")
+            else:
+                self._show_message("Sign Field Failed", res.get("error", "Unknown error"), error=True)
+
+        b_sign.connect("clicked", do_sign)
+        dlg.present()
+
+    def _on_flatten_forms(self):
+        if not self.doc_info or not self.doc_info.get("forms"):
+            return
+        stem = Path(self.current_path or "form").stem
+        def do_flat(out_path: str):
+            res = self.engine.flatten_forms(self.form_values, out_path)
+            if res.get("ok"):
+                self._apply_doc_info(res, out_path, keep_page=True)
+                self._set_status(f"Flattened form values -> {os.path.basename(out_path)}")
+            else:
+                self._show_message("Flatten Failed", res.get("error", "Unknown error"), error=True)
+        self._choose_save_folio("Save Flattened Form", f"{stem}-filled.folio", do_flat)
 
     def _on_export_pdf(self):
         if not self.doc_info:

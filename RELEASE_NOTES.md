@@ -7,8 +7,8 @@ This release ships the **Folio v1.0** zero-dependency C++20 reference library (`
 ## Downloads
 
 ### Frontend — Folio Reader Desktop Package (Linux `.deb`)
-- **File:** `folio-reader_1.0.1_amd64.deb` (821 KB)
-- **SHA-256:** `457d33f666505de48cba43e24a131dfdfb3b0a4e56d1bbbe45d96f21f108feee`
+- **File:** `folio-reader_1.0.1_amd64.deb` (833 KB)
+- **SHA-256:** `3f033a0b5a2728f19a766a313f773b7fd92f85ed21ef7632d2f99f552b14c0f9`
 - **Platform:** Built on **Ubuntu 24.04 LTS (`amd64` / x86_64)**; compatible with **Ubuntu 24.04+**, **Linux Mint 22+**, **Pop!_OS 24.04+**, and **Debian 13+** (`x86_64`).
 - **Includes:**
   - **Folio Reader** native GTK 4 desktop GUI (`/usr/bin/folio-reader`)
@@ -36,6 +36,7 @@ This release ships the **Folio v1.0** zero-dependency C++20 reference library (`
 - Pixel-exact page rendering via `libfolio`'s software rasterizer with auto fit-width, zoom (`Ctrl++`/`Ctrl+-`/`Ctrl+0`/Ctrl+scroll), page reordering, and drag-and-drop file opening.
 - **Full Live Markup Studio (`overlays/*.json`):** Select/move/edit, TextBox, Callout (with pointer arrow), multiply-blended Highlight, Box, Arrow, freehand Pen, Measure (mm / scaled engineering meters), Scale Calibration (`1:N`), and soft-lock support.
 - **Destructive Redaction (SPEC 10.2):** Stage `[REDACT]` boxes on-page or run surgical **Redact Text (Search)** — permanently purges underlying text and pixels on Save Revision or Flatten.
+- **Interactive Zero-JS Forms & In-Box Signing (SPEC §11):** Click directly on `text`, `number`, `date`, `checkbox`, and calculated formula fields to fill forms with live C++ pure-formula evaluation, flatten values into permanent pages while preserving `signature_box` regions, and click any `signature_box` to draw vector ink bound via Ed25519 (`sign_field`) — rendered both on-screen and as crisp blue vector strokes in exported PDFs.
 - **Signing, Encryption & Binder:** Generate Ed25519 keys and sign/flatten-and-sign directly from the GUI, seal archives to `.folio.enc` (Argon2id + XChaCha20-Poly1305) with native passphrase unlock, and attach child `.folio` files in Binder mode.
 - **Print & Export:** Native GTK 4 Print (`Ctrl+P`), **native zero-dependency C++20 vector PDF export** (`folio pdf` / **Export PDF Copy** — embedded TrueType fonts with selectable UTF-8 text, transparent PNG masks, mixed portrait/landscape pages, and clickable internal/external links), PWG 5102.4 print raster (`.pwg`), PNG, Markdown, and plain text.
 - **Native `.odt` Import:** Import OpenDocument Text (`.odt`) files directly from **File → Import `.odt` Document…**, the Open dialog, or drag-and-drop — converts headers/footers, logos, tables, lists, inline formatting, and embedded images into a validated `.folio` archive using `libfolio`'s built-in zero-dependency C++20 converter (`folio import`).

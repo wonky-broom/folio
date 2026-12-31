@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "folio/crypto.hpp"
 #include "folio/render.hpp"
 #include "folio/zip.hpp"
 
@@ -643,6 +644,31 @@ Status export_pdf(const Document& doc,
                     break;
                 default:
                     break;
+            }
+        }
+
+        // Render verified bound signature ink inside declared signature_box fields (SPEC §11.2)
+        if (doc.forms && !doc.signatures.empty()) {
+            for (const auto& [sname, sjson] : doc.signatures) {
+                (void)sname;
+                auto sr = SignatureRecord::parse_json(sjson);
+                if (!sr || !sr.value().field_id || sr.value().ink.empty()) continue;
+                for (const auto& fld : doc.forms->fields) {
+                    if (fld.type == "signature_box" && fld.id == *sr.value().field_id && fld.page == int(pi + 1)) {
+                        double bx = fld.bbox[0], by = fld.bbox[1], bw = fld.bbox[2], bh = fld.bbox[3];
+                        cs << "q 0.08 0.14 0.42 RG " << fmt_num(0.45 * kMmToPt) << " w 1 J 1 j\n";
+                        for (const auto& stroke : sr.value().ink) {
+                            if (stroke.size() < 2) continue;
+                            for (size_t k = 0; k < stroke.size(); ++k) {
+                                double sx = bx + std::clamp(stroke[k][0], 0.0, 1.0) * bw;
+                                double sy = by + std::clamp(stroke[k][1], 0.0, 1.0) * bh;
+                                cs << fmt_num(to_x(sx)) << " " << fmt_num(to_y(sy)) << (k == 0 ? " m\n" : " l\n");
+                            }
+                            cs << "S\n";
+                        }
+                        cs << "Q\n";
+                    }
+                }
             }
         }
 
