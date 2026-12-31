@@ -213,6 +213,77 @@ std::vector<uint8_t> build_cmap(const std::map<uint32_t, uint16_t>& cp_to_new_gi
 
 }  // namespace
 
+// Strictly bounds-checked TrueType cmap lookup (Format 12 full Unicode + Format 4 BMP).
+// Never reads past buf.size(), preventing OOB reads on corrupted/hostile fonts.
+static uint32_t cmap_lookup_safe(const std::vector<uint8_t>& buf, const TableSlice& cmap, uint32_t cp) {
+    const size_t n = buf.size();
+    const size_t base = cmap.offset;
+    if (base + 4 > n || cmap.length < 4) return 0;
+    uint16_t num_sub = rd16(buf.data() + base + 2);
+    if (base + 4 + size_t(num_sub) * 8 > n) return 0;
+
+    size_t fmt12_off = 0, fmt4_off = 0;
+    for (uint16_t i = 0; i < num_sub; ++i) {
+        size_t rec = base + 4 + size_t(i) * 8;
+        uint16_t plat = rd16(buf.data() + rec);
+        uint16_t enc  = rd16(buf.data() + rec + 2);
+        uint32_t sub  = rd32(buf.data() + rec + 4);
+        if (uint64_t(base) + sub + 2 > n) continue;
+        size_t soff = base + sub;
+        uint16_t fmt = rd16(buf.data() + soff);
+        if ((plat == 3 && enc == 10) || (plat == 0 && (enc == 4 || enc == 6))) {
+            if (fmt == 12 && !fmt12_off) fmt12_off = soff;
+        }
+        if ((plat == 3 && (enc == 1 || enc == 0)) || (plat == 0 && enc == 3)) {
+            if (fmt == 4 && !fmt4_off) fmt4_off = soff;
+        }
+    }
+
+    if (fmt12_off && fmt12_off + 16 <= n) {
+        uint32_t ngroups = rd32(buf.data() + fmt12_off + 12);
+        if (uint64_t(fmt12_off) + 16 + uint64_t(ngroups) * 12 <= n) {
+            uint32_t lo = 0, hi = ngroups;
+            while (lo < hi) {
+                uint32_t mid = lo + (hi - lo) / 2;
+                size_t g = fmt12_off + 16 + size_t(mid) * 12;
+                uint32_t start_cp = rd32(buf.data() + g);
+                uint32_t end_cp   = rd32(buf.data() + g + 4);
+                uint32_t start_gi = rd32(buf.data() + g + 8);
+                if (cp < start_cp) hi = mid;
+                else if (cp > end_cp) lo = mid + 1;
+                else return start_gi + (cp - start_cp);
+            }
+        }
+    }
+
+    if (fmt4_off && cp <= 0xFFFF && fmt4_off + 14 <= n) {
+        uint16_t seg_count_x2 = rd16(buf.data() + fmt4_off + 6);
+        if (seg_count_x2 < 2 || (seg_count_x2 & 1)) return 0;
+        size_t seg_count = seg_count_x2 / 2;
+        size_t end_off   = fmt4_off + 14;
+        size_t start_off = end_off + seg_count_x2 + 2;
+        size_t delta_off = start_off + seg_count_x2;
+        size_t range_off = delta_off + seg_count_x2;
+        if (range_off + seg_count_x2 > n) return 0;
+        for (size_t i = 0; i < seg_count; ++i) {
+            uint16_t ec = rd16(buf.data() + end_off + i * 2);
+            if (cp > ec) continue;
+            uint16_t sc = rd16(buf.data() + start_off + i * 2);
+            if (cp < sc) return 0;
+            uint16_t ro = rd16(buf.data() + range_off + i * 2);
+            int16_t  dl = rds16(buf.data() + delta_off + i * 2);
+            if (ro == 0) {
+                return uint16_t(int32_t(cp) + dl);
+            }
+            size_t gid_pos = range_off + i * 2 + ro + size_t(cp - sc) * 2;
+            if (gid_pos + 2 > n) return 0;
+            uint16_t g = rd16(buf.data() + gid_pos);
+            return g == 0 ? 0 : uint16_t(int32_t(g) + dl);
+        }
+    }
+    return 0;
+}
+
 std::vector<uint8_t> subset_truetype_font(const std::vector<uint8_t>& ttf_bytes,
                                           const std::set<uint32_t>& codepoints) {
     if (ttf_bytes.size() < 64) return {};
@@ -220,12 +291,9 @@ std::vector<uint8_t> subset_truetype_font(const std::vector<uint8_t>& ttf_bytes,
     uint32_t sfnt = rd32(ttf_bytes.data());
     if (sfnt != 0x00010000u && sfnt != 0x74727565u) return {};
 
-    stbtt_fontinfo fi{};
-    if (!stbtt_InitFont(&fi, ttf_bytes.data(), 0)) return {};
-
-    // Read SFNT table directory
+    // Read SFNT table directory with strict bounds validation FIRST
     uint16_t num_tables = rd16(ttf_bytes.data() + 4);
-    if (12 + size_t(num_tables) * 16 > ttf_bytes.size()) return {};
+    if (num_tables == 0 || 12 + size_t(num_tables) * 16 > ttf_bytes.size()) return {};
     std::map<std::string, TableSlice> dir;
     for (uint16_t i = 0; i < num_tables; ++i) {
         const uint8_t* rec = ttf_bytes.data() + 12 + size_t(i) * 16;
@@ -238,10 +306,11 @@ std::vector<uint8_t> subset_truetype_font(const std::vector<uint8_t>& ttf_bytes,
     }
 
     auto has = [&](const char* tag) { return dir.find(tag) != dir.end(); };
-    if (!has("head") || !has("hhea") || !has("maxp") || !has("hmtx") || !has("loca") || !has("glyf")) {
+    if (!has("cmap") || !has("head") || !has("hhea") || !has("maxp") || !has("hmtx") || !has("loca") || !has("glyf")) {
         return {};
     }
 
+    const TableSlice t_cmap = dir["cmap"];
     const TableSlice t_head = dir["head"];
     const TableSlice t_hhea = dir["hhea"];
     const TableSlice t_maxp = dir["maxp"];
@@ -251,6 +320,7 @@ std::vector<uint8_t> subset_truetype_font(const std::vector<uint8_t>& ttf_bytes,
     if (t_head.length < 54 || t_hhea.length < 36 || t_maxp.length < 6) return {};
 
     int loca_fmt = rds16(ttf_bytes.data() + t_head.offset + 50);
+    if (loca_fmt != 0 && loca_fmt != 1) return {};
     uint32_t orig_num_glyphs = rd16(ttf_bytes.data() + t_maxp.offset + 4);
     uint16_t orig_num_hmetrics = rd16(ttf_bytes.data() + t_hhea.offset + 34);
     if (orig_num_glyphs == 0 || orig_num_hmetrics == 0) return {};
@@ -259,10 +329,10 @@ std::vector<uint8_t> subset_truetype_font(const std::vector<uint8_t>& ttf_bytes,
     std::set<uint32_t> kept_gids = {0};
     std::map<uint32_t, uint32_t> cp_to_old_gid;
     auto add_cp = [&](uint32_t cp) {
-        int gid = stbtt_FindGlyphIndex(&fi, int(cp));
-        if (gid > 0 && uint32_t(gid) < orig_num_glyphs) {
-            kept_gids.insert(uint32_t(gid));
-            cp_to_old_gid[cp] = uint32_t(gid);
+        uint32_t gid = cmap_lookup_safe(ttf_bytes, t_cmap, cp);
+        if (gid > 0 && gid < orig_num_glyphs) {
+            kept_gids.insert(gid);
+            cp_to_old_gid[cp] = gid;
         }
     };
     add_cp(' ');
