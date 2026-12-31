@@ -1466,8 +1466,13 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
                 self.form_errors = ev.get("errors", [])
 
             editable_cnt = sum(1 for f in info.get("forms", []) if f.get("type") != "signature_box")
-            self.btn_flatten_form.set_visible(editable_cnt > 0)
-            if self.form_errors:
+            is_signed = bool(info.get("signatures"))
+            self.btn_flatten_form.set_visible(editable_cnt > 0 and not is_signed)
+            if is_signed:
+                self.form_bar_lbl.set_label(
+                    "Signed document — form fields are locked read-only (unsigned signature boxes remain signable)."
+                )
+            elif self.form_errors:
                 self.form_bar_lbl.set_label(
                     f"Form: {len(self.form_errors)} notice(s) — {self.form_errors[0].get('message', '')}"
                 )
@@ -2062,6 +2067,7 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
 
             # Interactive Zero-JS Form Fields & Verified Bound Signature Ink
             if has_forms_on_page:
+                is_signed = bool(self.doc_info.get("signatures"))
                 sigs_by_field = {}
                 for sg in self.doc_info.get("signatures", []):
                     if sg.get("field_id") and sg.get("ink"):
@@ -2071,6 +2077,8 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
                         continue
                     fid = fld.get("id", "")
                     ftype = fld.get("type", "text")
+                    if is_signed and ftype != "signature_box":
+                        continue
                     bx, by, bw, bh = fld.get("bbox", [0, 0, 0, 0])
                     x0, y0 = int(bx * ppm), int(by * ppm)
                     x1, y1 = int((bx + bw) * ppm), int((by + bh) * ppm)
@@ -2272,12 +2280,23 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
         fld = self._hit_test_form_field(page_idx, mx, my)
         pic = self.page_pictures[page_idx]
         if fld is not None:
-            pic.set_cursor(Gdk.Cursor.new_from_name("pointer"))
+            is_signed = bool(self.doc_info.get("signatures"))
             if fld.get("type") == "signature_box":
-                self._set_status(f"Click to draw & cryptographically sign inside '{fld.get('id')}'")
+                bound = next((sg for sg in self.doc_info.get("signatures", []) if sg.get("field_id") == fld.get("id")), None)
+                if bound:
+                    pic.set_cursor(Gdk.Cursor.new_from_name("default"))
+                    self._set_status(f"Signature box '{fld.get('id')}' is cryptographically signed by {bound.get('signer', '')}")
+                else:
+                    pic.set_cursor(Gdk.Cursor.new_from_name("pointer"))
+                    self._set_status(f"Click to draw & cryptographically sign inside '{fld.get('id')}'")
+            elif is_signed:
+                pic.set_cursor(Gdk.Cursor.new_from_name("default"))
+                self._set_status(f"Field '{fld.get('id')}' is locked (document is signed)")
             elif fld.get("formula"):
+                pic.set_cursor(Gdk.Cursor.new_from_name("default"))
                 self._set_status(f"Calculated field '{fld.get('id')}' = {fld.get('formula')} (auto-updated)")
             else:
+                pic.set_cursor(Gdk.Cursor.new_from_name("pointer"))
                 self._set_status(f"Click to edit form field '{fld.get('id')}' ({fld.get('type')})")
             return
         lnk = self._hit_test_link(page_idx, mx, my)
@@ -2983,8 +3002,16 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
     def _activate_form_field(self, fld: dict, page_idx: int):
         fid = fld.get("id", "")
         ftype = fld.get("type", "text")
+        is_signed = bool(self.doc_info and self.doc_info.get("signatures"))
         if ftype == "signature_box":
+            bound = next((sg for sg in self.doc_info.get("signatures", []) if sg.get("field_id") == fid), None)
+            if bound:
+                self._set_status(f"Signature box '{fid}' is already signed by {bound.get('signer', '')}")
+                return
             self._open_signature_pad_dialog(fid)
+            return
+        if is_signed:
+            self._set_status(f"Field '{fid}' is locked read-only because this document is signed")
             return
         if fld.get("formula"):
             self._set_status(f"'{fid}' is auto-calculated by formula: {fld.get('formula')}")
@@ -3170,11 +3197,32 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
                 pk = sk[:-3] + ".pk" if sk.endswith(".sk") else sk + ".pk"
                 self.engine.keygen(sk, pk)
             out_path = self.current_path or str(Path.home() / "signed.folio")
+
+            # If unsigned document still has editable form fields, flatten values first so
+            # the Ed25519 signature seals the exact entered & calculated values on disk.
+            is_signed = bool(self.doc_info and self.doc_info.get("signatures"))
+            has_editable = bool(self.doc_info) and any(
+                f.get("type") != "signature_box" for f in self.doc_info.get("forms", [])
+            )
+            if not is_signed and has_editable:
+                if self.form_errors:
+                    self._show_message(
+                        "Incomplete Form",
+                        f"Please fix form validation before signing: {self.form_errors[0].get('message', '')}",
+                        error=True,
+                    )
+                    return
+                fres = self.engine.flatten_forms(self.form_values, out_path)
+                if not fres.get("ok"):
+                    dlg.close()
+                    self._show_message("Flatten Before Sign Failed", fres.get("error", "Unknown error"), error=True)
+                    return
+
             res = self.engine.sign_field(sk, signer, field_id, strokes, out_path)
             dlg.close()
             if res.get("ok"):
                 self._apply_doc_info(res, out_path, keep_page=True)
-                self._set_status(f"Signed inside '{field_id}' with Ed25519 + bound ink -> {os.path.basename(out_path)}")
+                self._set_status(f"Flattened & signed inside '{field_id}' with Ed25519 + bound ink -> {os.path.basename(out_path)}")
             else:
                 self._show_message("Sign Field Failed", res.get("error", "Unknown error"), error=True)
 
