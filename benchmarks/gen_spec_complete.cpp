@@ -363,86 +363,123 @@ static void build_floorplan_layers(const std::string& out_dir) {
     save_validate_pdf(doc, "floorplan_layers", out_dir);
 }
 
-// 3. Declarative Calculated Order Form (forms/schema.json + pure non-Turing-complete formulas)
+// 3. Declarative Calculated Order Forms (Blank/Partial Interactive + Completed & Signed)
 static void build_calculated_form(const std::string& out_dir) {
-    Document doc;
-    doc.manifest.id = "urn:folio:sample:calculated-order-form";
-    doc.manifest.title = "Zero-JS Calculated Service Order Form (SPEC Section 10.1)";
-    doc.manifest.authors = {"Folio Forms Reference"};
-    doc.manifest.created = "2026-12-31T00:00:00Z";
-    doc.manifest.generator = "libfolio 1.0";
+    auto build_one = [&](bool completed, const std::string& stem) {
+        Document doc;
+        doc.manifest.id = completed
+            ? "urn:folio:sample:calculated-order-form-completed"
+            : "urn:folio:sample:calculated-order-form";
+        doc.manifest.title = completed
+            ? "Completed & Signed Service Order Form (Ed25519 Bound Ink)"
+            : "Interactive Zero-JS Order Form (Ready to Fill & Sign)";
+        doc.manifest.authors = {"Folio Forms Reference"};
+        doc.manifest.created = "2026-12-31T00:00:00Z";
+        doc.manifest.generator = "libfolio 1.0";
 
-    auto f_r = doc.add_asset("ttf", read_bytes("/usr/share/fonts/truetype/lato/Lato-Regular.ttf"));
-    auto f_b = doc.add_asset("ttf", read_bytes("/usr/share/fonts/truetype/lato/Lato-Bold.ttf"));
-    auto f_m = doc.add_asset("ttf", read_bytes("/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"));
-    doc.manifest.fonts["f_body"] = FontDescriptor{f_r, "Lato", "normal", 400};
-    doc.manifest.fonts["f_bold"] = FontDescriptor{f_b, "Lato", "normal", 700};
-    doc.manifest.fonts["f_mono"] = FontDescriptor{f_m, "Liberation Mono", "normal", 400};
-    doc.semantic = SemanticNode{"root", "doc", std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, {}};
+        auto f_r = doc.add_asset("ttf", read_bytes("/usr/share/fonts/truetype/lato/Lato-Regular.ttf"));
+        auto f_b = doc.add_asset("ttf", read_bytes("/usr/share/fonts/truetype/lato/Lato-Bold.ttf"));
+        auto f_m = doc.add_asset("ttf", read_bytes("/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"));
+        doc.manifest.fonts["f_body"] = FontDescriptor{f_r, "Lato", "normal", 400};
+        doc.manifest.fonts["f_bold"] = FontDescriptor{f_b, "Lato", "normal", 700};
+        doc.manifest.fonts["f_mono"] = FontDescriptor{f_m, "Liberation Mono", "normal", 400};
+        doc.semantic = SemanticNode{"root", "doc", std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt, {}};
 
-    FormSchema fs;
-    fs.fields.push_back(FormField{"qty_a", "number", 1, {120, 62, 24, 9}, true, 0.0, 1000.0, std::nullopt, {}, std::nullopt});
-    fs.fields.push_back(FormField{"rate_a", "number", 1, {150, 62, 36, 9}, true, 0.0, 100000.0, std::nullopt, {}, std::nullopt});
-    fs.fields.push_back(FormField{"qty_b", "number", 1, {120, 76, 24, 9}, true, 0.0, 1000.0, std::nullopt, {}, std::nullopt});
-    fs.fields.push_back(FormField{"rate_b", "number", 1, {150, 76, 36, 9}, true, 0.0, 100000.0, std::nullopt, {}, std::nullopt});
-    fs.fields.push_back(FormField{"subtotal", "number", 1, {150, 96, 36, 9}, false, std::nullopt, std::nullopt, std::nullopt, {}, "qty_a * rate_a + qty_b * rate_b"});
-    fs.fields.push_back(FormField{"gst", "number", 1, {150, 110, 36, 9}, false, std::nullopt, std::nullopt, std::nullopt, {}, "ROUND(subtotal * 0.1, 2)"});
-    fs.fields.push_back(FormField{"grand_total", "number", 1, {150, 124, 36, 9}, false, std::nullopt, std::nullopt, std::nullopt, {}, "subtotal + gst"});
-    fs.fields.push_back(FormField{"approved", "checkbox", 1, {20, 148, 6, 6}, true, std::nullopt, std::nullopt, std::nullopt, {}, std::nullopt});
-    fs.fields.push_back(FormField{"client_sig", "signature_box", 1, {20, 174, 80, 28}, false, std::nullopt, std::nullopt, std::nullopt, {}, std::nullopt});
+        FormSchema fs;
+        if (!completed) {
+            fs.fields.push_back(FormField{"qty_a", "number", 1, {120, 62, 24, 9}, true, 0.0, 1000.0, std::nullopt, {}, std::nullopt});
+            fs.fields.push_back(FormField{"rate_a", "number", 1, {150, 62, 36, 9}, true, 0.0, 100000.0, std::nullopt, {}, std::nullopt});
+            fs.fields.push_back(FormField{"qty_b", "number", 1, {120, 76, 24, 9}, true, 0.0, 1000.0, std::nullopt, {}, std::nullopt});
+            fs.fields.push_back(FormField{"rate_b", "number", 1, {150, 76, 36, 9}, true, 0.0, 100000.0, std::nullopt, {}, std::nullopt});
+            fs.fields.push_back(FormField{"subtotal", "number", 1, {150, 96, 36, 9}, false, std::nullopt, std::nullopt, std::nullopt, {}, "qty_a * rate_a + qty_b * rate_b"});
+            fs.fields.push_back(FormField{"gst", "number", 1, {150, 110, 36, 9}, false, std::nullopt, std::nullopt, std::nullopt, {}, "ROUND(subtotal * 0.1, 2)"});
+            fs.fields.push_back(FormField{"grand_total", "number", 1, {150, 124, 36, 9}, false, std::nullopt, std::nullopt, std::nullopt, {}, "subtotal + gst"});
+            fs.fields.push_back(FormField{"approved", "checkbox", 1, {20, 148, 6, 6}, true, std::nullopt, std::nullopt, std::nullopt, {}, std::nullopt});
+        }
+        fs.fields.push_back(FormField{"client_sig", "signature_box", 1, {20, 174, 80, 28}, false, std::nullopt, std::nullopt, std::nullopt, {}, std::nullopt});
 
-    std::map<std::string, std::string> vals = {{"qty_a", "3"}, {"rate_a", "420"}, {"qty_b", "1"}, {"rate_b", "190"}, {"approved", "true"}};
-    std::map<std::string, double> computed;
-    auto fvr = validate_form_values(fs, vals, &computed);
-    if (!fvr.valid()) { std::cerr << "Form schema self-check failed!\n"; std::exit(1); }
-    doc.forms = fs;
+        if (!completed) {
+            std::map<std::string, std::string> vals = {{"qty_a", "3"}, {"rate_a", "420"}, {"qty_b", "1"}, {"rate_b", "190"}, {"approved", "true"}};
+            std::map<std::string, double> computed;
+            auto fvr = validate_form_values(fs, vals, &computed);
+            if (!fvr.valid()) { std::cerr << "Form schema self-check failed!\n"; std::exit(1); }
+        }
+        doc.forms = fs;
 
-    doc.manifest.pages.push_back(PageDescriptor{"pages/0001.fpg", 210.0, 297.0, 0.0, std::nullopt});
-    doc.pages.emplace_back();
-    Builder b{doc};
-    auto& pg = doc.pages[0];
+        doc.manifest.pages.push_back(PageDescriptor{"pages/0001.fpg", 210.0, 297.0, 0.0, std::nullopt});
+        doc.pages.emplace_back();
+        Builder b{doc};
+        auto& pg = doc.pages[0];
 
-    fill_rect(pg, 0, 0, 210, 30, 0.10, 0.29, 0.66);
-    b.text(pg, 1, "h1", "DECLARATIVE SERVICE ORDER FORM", "f_bold", 6.2, 20, 14, 1, 1, 1, 160);
-    b.text(pg, 1, "p", "SPEC Section 10.1 — Pure Non-Turing-Complete Calculated Formulas (Zero JavaScript)", "f_body", 3.2, 20, 22, 0.84, 0.91, 1.0, 170);
+        if (completed) {
+            fill_rect(pg, 0, 0, 210, 30, 0.07, 0.42, 0.28);
+            b.text(pg, 1, "h1", "EXECUTED SERVICE ORDER FORM", "f_bold", 6.2, 20, 14, 1, 1, 1, 160);
+            b.text(pg, 1, "p", "Completed, Flattened & Sealed with Ed25519 Bound Signature Ink (SPEC §10.1 & §11)", "f_body", 3.2, 20, 22, 0.85, 0.98, 0.92, 170);
+        } else {
+            fill_rect(pg, 0, 0, 210, 30, 0.10, 0.29, 0.66);
+            b.text(pg, 1, "h1", "DECLARATIVE SERVICE ORDER FORM", "f_bold", 6.2, 20, 14, 1, 1, 1, 160);
+            b.text(pg, 1, "p", "Partially Filled Interactive Form — Enter Quantities, Check Approval & Sign in Box (Zero JS)", "f_body", 3.1, 20, 22, 0.84, 0.91, 1.0, 170);
+        }
 
-    b.text(pg, 1, "h2", "Line Item Inputs & Calculated Totals (forms/schema.json)", "f_bold", 4.3, 20, 44, 0.08, 0.12, 0.20, 160);
-    fill_rect(pg, 20, 50, 166, 9, 0.92, 0.94, 0.98);
-    b.text(pg, 1, "p", "Service Item                                         Qty          Rate (AUD)", "f_bold", 3.2, 23, 56, 0.10, 0.14, 0.20, 160);
+        b.text(pg, 1, "h2", "Line Item Inputs & Calculated Totals (forms/schema.json)", "f_bold", 4.3, 20, 44, 0.08, 0.12, 0.20, 160);
+        fill_rect(pg, 20, 50, 166, 9, 0.92, 0.94, 0.98);
+        b.text(pg, 1, "p", "Service Item                                         Qty          Rate (AUD)", "f_bold", 3.2, 23, 56, 0.10, 0.14, 0.20, 160);
 
-    auto field_box = [&](double x, double y, double w, double h, const std::string& v, bool calc) {
-        fill_rect(pg, x, y, w, h, calc ? 0.93 : 1.0, calc ? 0.97 : 1.0, calc ? 0.94 : 1.0);
-        stroke_rect(pg, x, y, w, h, 0.3, calc ? 0.12 : 0.45, calc ? 0.54 : 0.50, calc ? 0.34 : 0.60);
-        b.text(pg, 1, "p", v, "f_mono", 3.3, x + 2.5, y + 6.2, 0.08, 0.10, 0.14, w - 3);
+        auto field_box = [&](double x, double y, double w, double h, const std::string& v, bool calc) {
+            fill_rect(pg, x, y, w, h, calc ? 0.93 : 1.0, calc ? 0.97 : 1.0, calc ? 0.94 : 1.0);
+            stroke_rect(pg, x, y, w, h, 0.3, calc ? 0.12 : 0.45, calc ? 0.54 : 0.50, calc ? 0.34 : 0.60);
+            if (!v.empty()) {
+                b.text(pg, 1, "p", v, "f_mono", 3.3, x + 2.5, y + 6.2, 0.08, 0.10, 0.14, w - 3);
+            }
+        };
+
+        b.text(pg, 1, "p", "Quarterly Preventative Inspection (qty_a * rate_a)", "f_body", 3.4, 22, 68, 0.10, 0.12, 0.16, 95);
+        field_box(120, 62, 24, 9, completed ? "3" : "2", false);
+        field_box(150, 62, 36, 9, "420.00", false);
+
+        b.text(pg, 1, "p", "Digital Compliance Cert & Floorplan (qty_b * rate_b)", "f_body", 3.4, 22, 82, 0.10, 0.12, 0.16, 95);
+        field_box(120, 76, 24, 9, completed ? "1" : "", false);
+        field_box(150, 76, 36, 9, "190.00", false);
+
+        b.text(pg, 1, "p", "Subtotal  [formula: qty_a * rate_a + qty_b * rate_b]", "f_bold", 3.2, 22, 102, 0.12, 0.16, 0.22, 120);
+        field_box(150, 96, 36, 9, completed ? "$1,450.00" : "", true);
+
+        b.text(pg, 1, "p", "GST 10%   [formula: ROUND(subtotal * 0.1, 2)]", "f_bold", 3.2, 22, 116, 0.12, 0.16, 0.22, 120);
+        field_box(150, 110, 36, 9, completed ? "$145.00" : "", true);
+
+        b.text(pg, 1, "p", "Grand Total  [formula: subtotal + gst]", "f_bold", 3.5, 22, 130, 0.07, 0.42, 0.24, 120);
+        field_box(150, 124, 36, 9, completed ? "$1,595.00" : "", true);
+
+        stroke_rect(pg, 20, 148, 6, 6, 0.35, 0.10, 0.29, 0.66);
+        if (completed) {
+            b.text(pg, 1, "p", "X", "f_bold", 3.8, 21.5, 152.5, 0.10, 0.29, 0.66, 5);
+        }
+        b.text(pg, 1, "p", "I approve this work order and authorize execution under the Master Services Agreement.", "f_body", 3.4, 30, 152.5, 0.10, 0.12, 0.16, 155);
+
+        b.text(pg, 1, "h3", "Authorized Signature Field (field_id: client_sig)", "f_bold", 3.5, 20, 170, 0.10, 0.14, 0.20, 110);
+        fill_rect(pg, 20, 174, 80, 28, 0.99, 0.99, 0.96);
+        stroke_rect(pg, 20, 174, 80, 28, 0.35, completed ? 0.08 : 0.10, completed ? 0.50 : 0.29, completed ? 0.24 : 0.66);
+        if (!completed) {
+            b.text(pg, 1, "p", "Open in Folio Reader -> fill qty_b, check box & click here to sign", "f_body", 2.5, 23, 198, 0.45, 0.48, 0.54, 74);
+        }
+
+        if (completed) {
+            auto kp = Ed25519KeyPair::generate().value();
+            Ed25519Signer signer(kp);
+            std::vector<std::vector<std::array<double, 2>>> ink = {
+                {{0.08, 0.68}, {0.14, 0.28}, {0.19, 0.72}, {0.25, 0.42}, {0.31, 0.66},
+                 {0.39, 0.36}, {0.44, 0.62}, {0.52, 0.46}, {0.60, 0.60}, {0.72, 0.44}, {0.88, 0.56}},
+                {{0.10, 0.78}, {0.46, 0.75}, {0.84, 0.76}}
+            };
+            auto st = doc.sign_field(signer, "Alex Morgan (Operations Director)", "2026-12-31T02:30:00Z", "client_sig", ink);
+            if (!st) { std::cerr << "sign_field failed: " << st.error().message << "\n"; std::exit(1); }
+        }
+
+        save_validate_pdf(doc, stem, out_dir);
     };
 
-    b.text(pg, 1, "p", "Quarterly Preventative Inspection (qty_a * rate_a)", "f_body", 3.4, 22, 68, 0.10, 0.12, 0.16, 95);
-    field_box(120, 62, 24, 9, "3", false);
-    field_box(150, 62, 36, 9, "420.00", false);
-
-    b.text(pg, 1, "p", "Digital Compliance Cert & Floorplan (qty_b * rate_b)", "f_body", 3.4, 22, 82, 0.10, 0.12, 0.16, 95);
-    field_box(120, 76, 24, 9, "1", false);
-    field_box(150, 76, 36, 9, "190.00", false);
-
-    b.text(pg, 1, "p", "Subtotal  [formula: qty_a * rate_a + qty_b * rate_b]", "f_bold", 3.2, 22, 102, 0.12, 0.16, 0.22, 120);
-    field_box(150, 96, 36, 9, "$1,450.00", true);
-
-    b.text(pg, 1, "p", "GST 10%   [formula: ROUND(subtotal * 0.1, 2)]", "f_bold", 3.2, 22, 116, 0.12, 0.16, 0.22, 120);
-    field_box(150, 110, 36, 9, "$145.00", true);
-
-    b.text(pg, 1, "p", "Grand Total  [formula: subtotal + gst]", "f_bold", 3.5, 22, 130, 0.07, 0.42, 0.24, 120);
-    field_box(150, 124, 36, 9, "$1,595.00", true);
-
-    stroke_rect(pg, 20, 148, 6, 6, 0.35, 0.10, 0.29, 0.66);
-    b.text(pg, 1, "p", "X", "f_bold", 3.8, 21.5, 152.5, 0.10, 0.29, 0.66, 5);
-    b.text(pg, 1, "p", "I approve this work order and authorize execution under the Master Services Agreement.", "f_body", 3.4, 30, 152.5, 0.10, 0.12, 0.16, 155);
-
-    b.text(pg, 1, "h3", "Authorized Signature Field (field_id: client_sig)", "f_bold", 3.5, 20, 170, 0.10, 0.14, 0.20, 110);
-    fill_rect(pg, 20, 174, 80, 28, 0.99, 0.99, 0.96);
-    stroke_rect(pg, 20, 174, 80, 28, 0.35, 0.10, 0.29, 0.66);
-    b.text(pg, 1, "p", "Sign here (Ed25519 + bound vector ink)", "f_body", 2.9, 25, 198, 0.45, 0.48, 0.54, 70);
-
-    save_validate_pdf(doc, "calculated_order_form", out_dir);
+    build_one(false, "calculated_order_form");
+    build_one(true, "calculated_order_form_completed");
 }
 
 // 4. Multi-Party Signed + Witnessed Binder Pack (attachments/*.folio + 3-party witness_of)

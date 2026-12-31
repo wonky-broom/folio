@@ -891,6 +891,50 @@ const char* folio_viewer_sign_field(void* handle, const char* sk_path, const cha
     return save_and_refresh(s, out_path);
 }
 
+const char* folio_viewer_add_sig_box(void* handle, int page_1idx, double x, double y, double w, double h,
+                                     const char* field_id, const char* out_path) {
+    auto* s = static_cast<ViewerSession*>(handle);
+    if (!s || !s->doc || !field_id || !field_id[0]) {
+        return R"({"ok":false,"error":"Invalid arguments"})";
+    }
+    int pidx = page_1idx - 1;
+    if (pidx < 0 || size_t(pidx) >= s->doc->pages.size()) {
+        return return_error(s, "Invalid page index for signature box");
+    }
+    if (!s->doc->forms) {
+        s->doc->forms = folio::FormSchema{};
+    }
+    for (const auto& f : s->doc->forms->fields) {
+        if (f.id == field_id) {
+            return return_error(s, std::string("Form field ID already exists: ") + field_id);
+        }
+    }
+    double bw = std::max(14.0, w);
+    double bh = std::max(10.0, h);
+    folio::FormField fld;
+    fld.id = field_id;
+    fld.type = "signature_box";
+    fld.page = page_1idx;
+    fld.bbox = {x, y, bw, bh};
+    fld.required = false;
+    s->doc->forms->fields.push_back(std::move(fld));
+
+    // Draw a subtle clean border in the page artifact layer so the box is visible in all viewers & PDFs
+    auto& pg = s->doc->pages[size_t(pidx)];
+    pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::Artifact, 0, "bg", "", {}, {}});
+    pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::Stroke, 0, "", "", {0.22, 0.38, 0.72, 1.0, 0.35}, {}});
+    pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::BeginPath, 0, "", "", {}, {}});
+    pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::Rect, 0, "", "", {x, y, bw, bh}, {}});
+    pg.ops.push_back(folio::FpgOp{folio::FpgOpKind::DoStroke, 0, "", "", {}, {}});
+
+    s->doc->signatures.clear();
+    if (out_path && out_path[0]) {
+        return save_and_refresh(s, out_path);
+    }
+    s->last_json = build_open_json(*s, false);
+    return s->last_json.c_str();
+}
+
 const char* folio_viewer_last_error(void* handle) {
     auto* s = static_cast<ViewerSession*>(handle);
     return s ? s->last_error.c_str() : "Null handle";

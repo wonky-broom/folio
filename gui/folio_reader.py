@@ -124,6 +124,11 @@ _TOOL_SVGS = {
         '<rect x="3" y="6.5" width="18" height="11" rx="2" fill="#1e293b" stroke="#dc2626" stroke-width="1.4"/>'
         '<path d="M7 12 H17" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round"/>'
     ),
+    "sigbox": (
+        '<rect x="2.5" y="5" width="19" height="14" rx="2" fill="#fef9c3" stroke="#2563eb" stroke-width="1.5"/>'
+        '<path d="M5.5 14.5 C7.5 9.5, 9.5 15.5, 11.5 11.5 C13 9, 14 14.5, 18.5 13.5" fill="none" stroke="#1d4ed8" stroke-width="1.5" stroke-linecap="round"/>'
+        '<path d="M5.5 16.8 H18.5" stroke="#93c5fd" stroke-width="1.1" stroke-linecap="round"/>'
+    ),
     "lock": (
         '<path d="M8 11 V7.5 a4 4 0 0 1 8 0 V11" fill="none" stroke="#475569" stroke-width="1.6" stroke-linecap="round"/>'
         '<rect x="5" y="10.5" width="14" height="10" rx="2" fill="#fde68a" stroke="#b45309" stroke-width="1.4"/>'
@@ -283,6 +288,12 @@ class FolioEngine:
         ]
         self._lib.folio_viewer_sign_field.restype = ctypes.c_char_p
 
+        self._lib.folio_viewer_add_sig_box.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_double, ctypes.c_double,
+            ctypes.c_double, ctypes.c_double, ctypes.c_char_p, ctypes.c_char_p
+        ]
+        self._lib.folio_viewer_add_sig_box.restype = ctypes.c_char_p
+
         self._lib.folio_viewer_last_error.argtypes = [ctypes.c_void_p]
         self._lib.folio_viewer_last_error.restype = ctypes.c_char_p
 
@@ -414,6 +425,17 @@ class FolioEngine:
             field_id.encode("utf-8"),
             json.dumps(ink).encode("utf-8"),
             out_path.encode("utf-8"),
+        )
+        return json.loads(raw.decode("utf-8"))
+
+    def add_sig_box(self, page_1idx: int, x: float, y: float, w: float, h: float,
+                    field_id: str, out_path: str = "") -> dict:
+        raw = self._lib.folio_viewer_add_sig_box(
+            self._handle,
+            int(page_1idx),
+            float(x), float(y), float(w), float(h),
+            field_id.encode("utf-8"),
+            out_path.encode("utf-8") if out_path else b"",
         )
         return json.loads(raw.decode("utf-8"))
 
@@ -754,6 +776,7 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
             ("measure", "Measure — measure distance in mm / scaled meters"),
             ("calibrate", "Calibrate Scale — set engineering scale (1:N)"),
             ("redact", "Redact — stage destructive SPEC 10.2 redaction box"),
+            ("sigbox", "Signature Box — drag to place an Ed25519 signature box"),
         ]:
             tb = Gtk.ToggleButton()
             tb.set_child(make_tool_icon(tid, 18))
@@ -2141,22 +2164,29 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
             if has_drag and self._drag_cur_mm:
                 sx, sy = self._drag_start_mm
                 cx, cy = self._drag_cur_mm
-                preview = {
-                    "kind": "measure" if self.active_tool == "calibrate" else self.active_tool,
-                    "page": page_1idx,
-                    "rect": [sx, sy, cx, cy],
-                    "arrow": [min(sx, cx) - 12.0, min(sy, cy) + 6.0],
-                    "pts": self._drag_pen_pts,
-                    "color": list(self.active_color),
-                    "text": format_measure_label(sx, sy, cx, cy, self._page_scale(page_idx))
-                    if self.active_tool in ("measure", "calibrate")
-                    else "",
-                }
-                self._draw_markup_pil(img, overlay, preview, selected=True)
-                if self._snap_indicator_mm is not None:
-                    snx, sny = self._snap_indicator_mm[0] * ppm, self._snap_indicator_mm[1] * ppm
-                    draw.rectangle([snx - 5, sny - 5, snx + 5, sny + 5], outline=(16, 185, 129, 255), width=2)
-                    draw.ellipse([snx - 2, sny - 2, snx + 2, sny + 2], fill=(16, 185, 129, 255))
+                if self.active_tool == "sigbox":
+                    x0, y0 = int(min(sx, cx) * ppm), int(min(sy, cy) * ppm)
+                    x1, y1 = int(max(sx, cx) * ppm), int(max(sy, cy) * ppm)
+                    draw.rectangle([x0, y0, x1, y1], fill=(254, 249, 195, 130), outline=(37, 99, 235, 240), width=2)
+                    fnt = _load_pil_font(max(10, int(2.8 * ppm)))
+                    draw.text((x0 + 6, y0 + 5), "New Signature Box", fill=(29, 78, 216, 240), font=fnt)
+                else:
+                    preview = {
+                        "kind": "measure" if self.active_tool == "calibrate" else self.active_tool,
+                        "page": page_1idx,
+                        "rect": [sx, sy, cx, cy],
+                        "arrow": [min(sx, cx) - 12.0, min(sy, cy) + 6.0],
+                        "pts": self._drag_pen_pts,
+                        "color": list(self.active_color),
+                        "text": format_measure_label(sx, sy, cx, cy, self._page_scale(page_idx))
+                        if self.active_tool in ("measure", "calibrate")
+                        else "",
+                    }
+                    self._draw_markup_pil(img, overlay, preview, selected=True)
+                    if self._snap_indicator_mm is not None:
+                        snx, sny = self._snap_indicator_mm[0] * ppm, self._snap_indicator_mm[1] * ppm
+                        draw.rectangle([snx - 5, sny - 5, snx + 5, sny + 5], outline=(16, 185, 129, 255), width=2)
+                        draw.ellipse([snx - 2, sny - 2, snx + 2, sny + 2], fill=(16, 185, 129, 255))
 
             img = Image.alpha_composite(img, overlay)
             buf = img.tobytes()
@@ -2505,6 +2535,17 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
             self._composite_page(page_idx)
             return
 
+        if self.active_tool == "sigbox":
+            rx0, ry0 = min(sx, cx), min(sy, cy)
+            rw, rh = abs(cx - sx), abs(cy - sy)
+            if rw < 10.0 and rh < 6.0:
+                rw, rh = 68.0, 24.0
+            else:
+                rw, rh = max(20.0, rw), max(12.0, rh)
+            self._prompt_add_sig_box(page_idx, rx0, ry0, rw, rh)
+            self._composite_page(page_idx)
+            return
+
         if math.hypot(cx - sx, cy - sy) < 1.5 and self.active_tool not in ("textbox", "callout"):
             self._composite_page(page_idx)
             return
@@ -2622,6 +2663,70 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
         entry.connect("activate", apply_cal)
         dlg.present()
         entry.grab_focus()
+
+    def _prompt_add_sig_box(self, page_idx: int, x: float, y: float, w: float, h: float):
+        existing_ids = {f.get("id", "") for f in (self.doc_info or {}).get("forms", [])}
+        n = 1
+        while f"sig_{n}" in existing_ids:
+            n += 1
+        default_id = f"sig_{n}"
+
+        dlg = Gtk.Window(title="Add Cryptographic Signature Box", transient_for=self, modal=True, resizable=False)
+        dlg.set_default_size(400, -1)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(16)
+        box.set_margin_bottom(16)
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+        dlg.set_child(box)
+
+        box.append(Gtk.Label(
+            label=f"Place Ed25519 signature box on page {page_idx + 1} ({w:.0f} × {h:.0f} mm).\nField ID (e.g. client_sig, witness_sig, director_sig):",
+            xalign=0, wrap=True,
+        ))
+        entry = Gtk.Entry()
+        entry.set_text(default_id)
+        box.append(entry)
+
+        if self.doc_info and self.doc_info.get("signatures"):
+            warn = Gtk.Label(
+                label="Note: Adding a new signature box modifies forms/schema.json and clears existing signatures.",
+                xalign=0, wrap=True,
+            )
+            warn.add_css_class("dim-label")
+            box.append(warn)
+
+        brow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        brow.set_halign(Gtk.Align.END)
+        b_c = Gtk.Button(label="Cancel")
+        b_ok = Gtk.Button(label="Place Signature Box")
+        b_ok.add_css_class("suggested-action")
+        brow.append(b_c)
+        brow.append(b_ok)
+        box.append(brow)
+
+        def apply_sig_box(*_a):
+            fid = entry.get_text().strip().replace(" ", "_")
+            if not fid:
+                return
+            dlg.close()
+            out_path = self.current_path if (self.current_path and self.current_path.endswith(".folio")) else ""
+            res = self.engine.add_sig_box(page_idx + 1, x, y, w, h, fid, out_path)
+            if not res.get("ok"):
+                self._show_message("Add Signature Box Failed", res.get("error", "Unknown error"), error=True)
+                return
+            self._tool_buttons["select"].set_active(True)
+            self._apply_doc_info(res, self.current_path or "", keep_page=True)
+            if not out_path:
+                self._mark_dirty(True)
+            self._set_status(f"Added signature box '{fid}' on Page {page_idx + 1} — click it to draw & sign with Ed25519")
+
+        b_c.connect("clicked", lambda _b: dlg.close())
+        b_ok.connect("clicked", apply_sig_box)
+        entry.connect("activate", apply_sig_box)
+        dlg.present()
+        entry.grab_focus()
+        entry.select_region(0, -1)
 
     # ---------- Add .folio (Binder Attachment vs Merge Pages) ----------
 
