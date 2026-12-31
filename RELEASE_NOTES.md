@@ -7,8 +7,8 @@ This release ships the **Folio v1.0** zero-dependency C++20 reference library (`
 ## Downloads
 
 ### Frontend — Folio Reader Desktop Package (Linux `.deb`)
-- **File:** `folio-reader_1.0.1_amd64.deb` (837 KB)
-- **SHA-256:** `79e48a5cc040efd2e4c36a0e0f77902455bc6baa3bb96cdaccc6b9342c16d867`
+- **File:** `folio-reader_1.0.1_amd64.deb` (835 KB)
+- **SHA-256:** `8256352c37cc3e6ccde725fefe4cfe8f96df4aba34c567cc5791530d76c68284`
 - **Platform:** Built on **Ubuntu 24.04 LTS (`amd64` / x86_64)**; compatible with **Ubuntu 24.04+**, **Linux Mint 22+**, **Pop!_OS 24.04+**, and **Debian 13+** (`x86_64`).
 - **Includes:**
   - **Folio Reader** native GTK 4 desktop GUI (`/usr/bin/folio-reader`)

@@ -799,6 +799,25 @@ const char* folio_viewer_flatten_forms(void* handle, const char* values_json, co
     if (doc.manifest.fonts.count("f_mono")) fid = "f_mono";
     else if (doc.manifest.fonts.count("f_body")) fid = "f_body";
 
+    // Embed a fresh full system font for flattened form values so pre-subsetted templates
+    // never produce missing-glyph boxes (save_file() will cleanly subset it afterward).
+    static const char* kFormFonts[] = {
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    };
+    for (const char* fp : kFormFonts) {
+        std::vector<uint8_t> fbytes;
+        std::string ferr;
+        if (read_file_bytes(fp, fbytes, ferr) && fbytes.size() > 4096) {
+            std::string fasset = doc.add_asset("ttf", std::move(fbytes));
+            doc.manifest.fonts["f_form_fill"] = folio::FontDescriptor{fasset, "FormFill", "normal", 400};
+            fid = "f_form_fill";
+            break;
+        }
+    }
+
     std::vector<folio::FormField> remaining_sig_boxes;
     int next_nid = 1;
     for (const auto& f : doc.forms->fields) {

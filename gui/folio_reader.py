@@ -2108,7 +2108,7 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
                     if ftype == "signature_box":
                         bound = sigs_by_field.get(fid)
                         if bound:
-                            draw.rectangle([x0, y0, x1, y1], fill=(240, 253, 244, 150), outline=(21, 128, 61, 230), width=2)
+                            draw.rectangle([x0, y0, x1, y1], fill=(240, 253, 244, 255), outline=(21, 128, 61, 255), width=2)
                             for stroke in bound.get("ink", []):
                                 if len(stroke) >= 2:
                                     pts = [(x0 + p[0] * (x1 - x0), y0 + p[1] * (y1 - y0)) for p in stroke]

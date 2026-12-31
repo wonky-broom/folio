@@ -465,7 +465,10 @@ void subset_embedded_fonts(Document& doc) {
         return;  // Keep every registered font asset completely intact
     }
 
-    const bool editable = (doc.font_embed_mode == FontEmbedMode::Editable);
+    const bool has_editable_forms = doc.forms && std::any_of(
+        doc.forms->fields.begin(), doc.forms->fields.end(),
+        [](const FormField& f) { return f.type != "signature_box"; });
+    const bool editable = (doc.font_embed_mode == FontEmbedMode::Editable) || has_editable_forms;
     doc.manifest.font_embedding = editable ? "editable" : "subset";
 
     // Map each font asset path -> union of codepoints used by all font_ids sharing that asset
