@@ -523,10 +523,15 @@ int folio_viewer_extract_attachment(void* handle, const char* att_path, const ch
 const char* folio_viewer_save_revision(void* handle, const char* markups_json, const char* out_path) {
     auto* s = static_cast<ViewerSession*>(handle);
     if (!s || !s->doc || !out_path) return R"({"ok":false,"error":"Invalid arguments"})";
+    auto old_overlays = s->doc->overlays;
     auto items = folio_studio::parse_markups_json_array(markups_json ? markups_json : "");
     size_t redacted = folio_studio::apply_staged_redactions(*s->doc, items);
     folio_studio::save_markups_to_doc(*s->doc, items);
-    s->doc->signatures.clear();  // Modifying document invalidates prior signatures
+    // Only clear prior signatures if the document was actually mutated (redactions or overlay changes).
+    // Pressing Save / Save As on an unmodified signed document preserves all Ed25519 signatures!
+    if (redacted > 0 || s->doc->overlays != old_overlays) {
+        s->doc->signatures.clear();
+    }
     return save_and_refresh(s, out_path, redacted);
 }
 

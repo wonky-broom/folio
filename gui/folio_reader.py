@@ -2855,6 +2855,9 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
     def _on_save_revision(self, save_as: bool = False):
         if not self.doc_info:
             return
+        if not save_as and self.doc_info.get("signatures") and not self.doc_dirty:
+            self._set_status("Already saved & signed — Ed25519 signatures intact")
+            return
         if not save_as and self.current_path and self.current_path.endswith(".folio"):
             self._do_save_revision(self.current_path)
             return
