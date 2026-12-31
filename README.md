@@ -27,7 +27,7 @@ Folio is a clean-room replacement for PDF built for 100-year longevity, zero exe
 
 ## Specification
 
-Read the complete v1.0-rc1 specification in **[SPEC.md](./SPEC.md)** (licensed under the **Community Specification License 1.0**).
+Read the complete v1.0-rc2 specification in **[SPEC.md](./SPEC.md)** (licensed under the **Community Specification License 1.0** — see [`SPEC-LICENSE.md`](./SPEC-LICENSE.md), [`Scope.md`](./Scope.md), [`Governance.md`](./Governance.md), and [`Notices.md`](./Notices.md), plus machine-readable JSON Schemas in [`schemas/`](./schemas/)).
 
 Highlights of Folio v1.0:
 - **Dual-Layer by Mandate:** Every visual mark in `pages/*.fpg` is bound to `#node <id>` in `semantic.json` or explicitly declared `#artifact <role>`.
@@ -58,7 +58,7 @@ Outputs:
   - Declarative `forms.json` + pure non-Turing-complete formula evaluator
   - 2D software rasterizer (em-height scaling, `#layer` visibility filtering, PNG & PWG 5102.4 `RaS2` export, `.cmyk` decoding)
 - `build/folio` — Reference CLI tool
-- `build/test_folio` — Full v1.0 conformance & security test suite (**78 checks**)
+- `build/test_folio` — Full v1.0 conformance & security test suite (**114 checks**)
 
 ---
 
@@ -138,4 +138,4 @@ Folio separates its specification license from its reference-implementation lice
 - **Why not Tagged PDF / PDF/A?** Tagged structure in PDF is optional and routinely broken in the wild, while parsers must still defend against 30+ years of legacy codecs, incremental-update shadow attacks, and embedded JS. Folio makes dual-layer semantic-visual parity mandatory and verifiable in ~4,500 LOC.
 - **Why not HTML or EPUB?** HTML/EPUB are reflowable web apps whose pagination changes across engines and require a browser to render. Folio is a fixed-layout archival document format with embedded fonts and zero executable code.
 - **Why not Typst or LaTeX?** Typst and LaTeX are authoring languages that compile *to* PDF. Folio is the archival target format (and exports native vector PDFs via `folio pdf` whenever a recipient needs a legacy PDF).
-- **Can I give feedback on the spec?** Yes — open an Issue or PR against [`SPEC.md`](./SPEC.md). The format is currently `v1.0-rc1` (`v1.0.1` reference release) and welcomes real-world implementer feedback.
+- **Can I give feedback on the spec?** Yes — open an Issue or PR against [`SPEC.md`](./SPEC.md). The format is currently `v1.0-rc2` and welcomes real-world implementer feedback.

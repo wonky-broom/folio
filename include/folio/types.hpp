@@ -106,6 +106,7 @@ struct SemanticNode {
     std::optional<std::string> href;
     std::optional<std::string> data_ref;
     std::optional<std::string> lang;
+    std::optional<std::string> dir;
     std::optional<bool> ordered;
     std::optional<int> colspan;
     std::optional<int> rowspan;

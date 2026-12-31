@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://folio-standard.org/schemas/v1.0/integrity.schema.json",
+  "title": "Folio v1.0 integrity.json",
+  "type": "object",
+  "required": ["folio", "alg", "files"],
+  "properties": {
+    "folio": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+    "alg": { "const": "sha256" },
+    "files": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    }
+  }
+}

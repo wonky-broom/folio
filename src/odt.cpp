@@ -1415,7 +1415,11 @@ struct OdtLayout {
                 }
                 pg.ops.push_back(FpgOp{FpgOpKind::Font, 0, wl.toks[ti].fid, "", {fsz}, {}});
                 pg.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {wl.toks[ti].col[0], wl.toks[ti].col[1], wl.toks[ti].col[2], 1.0}, {}});
-                pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", chunk, {pen_x, y + wl.max_sz}, {}});
+                std::string emit_chunk = chunk;
+                if (tj == wl.toks.size() && &wl != &lines.back() && !emit_chunk.empty() && emit_chunk.back() != ' ') {
+                    emit_chunk.push_back(' ');
+                }
+                pg.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", emit_chunk, {pen_x, y + wl.max_sz}, {}});
                 pen_x += cw;
                 ti = tj;
             }

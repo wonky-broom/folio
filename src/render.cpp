@@ -619,7 +619,9 @@ Result<ImageBuffer> render_page(const Document& doc,
                 float scale = stbtt_ScaleForMappingEmToPixels(&fi, static_cast<float>(font_px));
                 Vec2 pen = st.mtx.apply(op.nums[0], op.nums[1]);
                 for (const auto& ga : op.glyphs) {
-                    draw_glyph_at(fi, int(ga.gid), scale, pen.x, pen.y, st.fill, st.alpha);
+                    double gx = pen.x + (ga.has_offset ? ga.ox * st.mtx.scale_avg() : 0.0);
+                    double gy = pen.y + (ga.has_offset ? ga.oy * st.mtx.scale_avg() : 0.0);
+                    draw_glyph_at(fi, int(ga.gid), scale, gx, gy, st.fill, st.alpha);
                     pen.x += ga.dx * st.mtx.scale_avg();
                     if (ga.has_dy) pen.y += ga.dy * st.mtx.scale_avg();
                 }

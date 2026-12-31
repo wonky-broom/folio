@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://folio-standard.org/schemas/v1.0/index.schema.json",
+  "title": "Folio v1.0 index.json",
+  "type": "object",
+  "required": ["folio", "nodes"],
+  "properties": {
+    "folio": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+    "nodes": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-zA-Z0-9_-]+$" },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "required": ["page", "bbox"],
+          "properties": {
+            "page": { "type": "integer", "minimum": 1 },
+            "bbox": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": { "type": "number" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

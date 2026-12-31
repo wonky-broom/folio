@@ -443,6 +443,10 @@
       </label>
       <div class="sample-row">
         <span style="width:100%;font-size:12px;color:#64748b;font-weight:600">Or try a 5-second split-screen sample (Visual vs. Agent Layer):</span>
+        <button class="sample-btn" data-sample="samples/international_scripts_dossier.folio">International Scripts (RTL/UTF-8)</button>
+        <button class="sample-btn" data-sample="samples/arabic_rtl_agreement.folio">Arabic/English Bilingual RTL</button>
+        <button class="sample-btn" data-sample="samples/japanese_vertical_notice.folio">Japanese Vertical (縦書き)</button>
+        <button class="sample-btn" data-sample="samples/chinese_technical_brief.folio">Chinese Tech Brief (简/繁)</button>
         <button class="sample-btn" data-sample="samples/arxiv_research_paper.folio">arXiv 2-Col Math Paper</button>
         <button class="sample-btn" data-sample="samples/floorplan_layers.folio">CAD Floorplan (#layers)</button>
         <button class="sample-btn" data-sample="samples/witnessed_binder_pack.folio">3-Party Witnessed Binder</button>
@@ -1353,6 +1357,10 @@
   const sampleParam = qs.get('sample');
   const urlParam = qs.get('url');
   const sampleMap = {
+    international_scripts_dossier: 'samples/international_scripts_dossier.folio',
+    arabic_rtl_agreement: 'samples/arabic_rtl_agreement.folio',
+    japanese_vertical_notice: 'samples/japanese_vertical_notice.folio',
+    chinese_technical_brief: 'samples/chinese_technical_brief.folio',
     arxiv_research_paper: 'samples/arxiv_research_paper.folio',
     floorplan_layers: 'samples/floorplan_layers.folio',
     witnessed_binder_pack: 'samples/witnessed_binder_pack.folio',

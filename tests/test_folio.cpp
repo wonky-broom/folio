@@ -663,6 +663,79 @@ void test_bound_visual_signatures() {
     check(dark_px > 20, "render_page() draws verified visual signature ink strictly inside signature_box");
 }
 
+void test_rc2_i18n_and_schema_rules() {
+    // 1. glyphs with optional @ox,oy pre-draw offsets round-trip
+    std::string fpg_src =
+        "#folio-page 1.0\n"
+        "#node n1\n"
+        "font f_body 4\n"
+        "glyphs 20 40 42:2.5@-0.2,0.4;43:2.1,0.5@0,0.1 \"Hi\"\n";
+    auto parsed = FpgPage::parse(fpg_src);
+    check(parsed.ok(), "FpgPage::parse accepts glyphs with @ox,oy offsets");
+    if (parsed.ok()) {
+        const auto& g = parsed.value().ops.back().glyphs;
+        check(g.size() == 2 && g[0].has_offset && std::fabs(g[0].ox - (-0.2)) < 1e-6 &&
+                  std::fabs(g[0].oy - 0.4) < 1e-6,
+              "GlyphAdvance parses @ox,oy offsets accurately");
+        auto rt = FpgPage::parse(parsed.value().serialize());
+        check(rt.ok() && rt.value().serialize() == parsed.value().serialize(),
+              "glyphs @ox,oy round-trips canonically");
+    }
+
+    // 2. Option A CJK multi-line parity (no spurious space inserted across y changes)
+    {
+        auto doc = Document::create_demo();
+        doc.semantic.dir = "ltr";
+        doc.semantic.children.clear();
+        SemanticNode cjk;
+        cjk.id = "n_cjk";
+        cjk.type = "p";
+        cjk.text = "世界你好";
+        cjk.lang = "ja-JP";
+        doc.semantic.children.push_back(cjk);
+        doc.index.nodes.clear();
+        doc.index.nodes["n_cjk"] = {NodeSpan{1, 20.0, 20.0, 40.0, 15.0}};
+        doc.pages[0].ops.clear();
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::Node, 0, "n_cjk", "", {}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_body", "", {4.0}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0, 0, 0, 1}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::Text, 0, "", "世界", {20.0, 24.0}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::Text, 0, "", "你好", {20.0, 30.0}, {}});
+        auto bytes = doc.save_bytes();
+        check(bytes.ok(), "CJK multi-line document saves cleanly");
+        auto rep = Document::validate_bytes(bytes.value().data(), bytes.value().size());
+        check(rep.valid(), "Option A parity passes CJK multi-line text without spurious space");
+    }
+
+    // 3. semantic.json dir attribute & mixed text+children rejection
+    {
+        auto doc = Document::create_demo();
+        doc.semantic.dir = "rtl";
+        auto bytes = doc.save_bytes();
+        auto rep = Document::validate_bytes(bytes.value().data(), bytes.value().size());
+        check(rep.valid(), "semantic.json accepts dir='rtl'");
+
+        doc.semantic.dir = "sideways";
+        auto bad_dir = doc.save_bytes();
+        auto rep_dir = Document::validate_bytes(bad_dir.value().data(), bad_dir.value().size());
+        bool has_dir_err = false;
+        for (const auto& iss : rep_dir.issues) {
+            if (iss.code == "SEMANTIC_DIR") has_dir_err = true;
+        }
+        check(!rep_dir.valid() && has_dir_err, "Invalid semantic dir triggers SEMANTIC_DIR");
+
+        doc.semantic.dir = "ltr";
+        doc.semantic.text = "mixed text on doc root with children";
+        auto mixed = doc.save_bytes();
+        auto rep_mix = Document::validate_bytes(mixed.value().data(), mixed.value().size());
+        bool has_mix_err = false;
+        for (const auto& iss : rep_mix.issues) {
+            if (iss.code == "SEMANTIC_MIXED") has_mix_err = true;
+        }
+        check(!rep_mix.valid() && has_mix_err, "Mixed text + children triggers SEMANTIC_MIXED");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -681,6 +754,7 @@ int main() {
     test_font_embed_modes();
     test_markdown_wrap_and_code_bounds();
     test_bound_visual_signatures();
+    test_rc2_i18n_and_schema_rules();
 
     std::cout << "All " << g_passed << " Folio v1.0 conformance checks PASSED!\n";
     return 0;

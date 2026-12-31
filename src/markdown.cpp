@@ -416,7 +416,11 @@ struct LayoutEngine {
                 } else {
                     page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {r, g, b, 1.0}, {}});
                 }
-                page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", chunk, {pen_x, cur_y + font_mm}, {}});
+                std::string emit_chunk = chunk;
+                if (tj == row.size() && li + 1 < wrapped.size() && !emit_chunk.empty() && emit_chunk.back() != ' ') {
+                    emit_chunk.push_back(' ');
+                }
+                page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", emit_chunk, {pen_x, cur_y + font_mm}, {}});
                 pen_x += chunk_w;
                 ti = tj;
             }
@@ -512,10 +516,14 @@ struct LayoutEngine {
             page.ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
 
             if (!vln.text.empty()) {
+                std::string emit_txt = vln.text;
+                if (&vln != &vis_lines.back() && emit_txt.back() != ' ') {
+                    emit_txt.push_back(' ');
+                }
                 page.ops.push_back(FpgOp{FpgOpKind::Node, 0, node_id, "", {}, {}});
                 page.ops.push_back(FpgOp{FpgOpKind::Font, 0, "f_mono", "", {vln.font_mm}, {}});
                 page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.14, 0.16, 0.22, 1.0}, {}});
-                page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", vln.text, {opts.margin_mm + 2.5, cur_y + vln.font_mm}, {}});
+                page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", emit_txt, {opts.margin_mm + 2.5, cur_y + vln.font_mm}, {}});
             }
             cur_y += line_h;
             span_y1 = cur_y;
@@ -894,16 +902,21 @@ Document compile_markdown(std::string_view markdown, const MarkdownOptions& opts
 
                         auto& page = doc.pages.back();
                         double ty = row_y + cell_pad_y + cell_font_mm;
-                        for (const auto& ln : wrapped_cells[c]) {
+                        for (size_t lidx = 0; lidx < wrapped_cells[c].size(); ++lidx) {
+                            const auto& ln = wrapped_cells[c][lidx];
                             double w = layout.metrics.measure_mm(fid, cell_font_mm, ln);
                             double max_cw = std::max(8.0, col_w[c] - 2.0 * cell_pad_x);
                             double fsz = (w > max_cw && w > 0.0)
                                              ? std::max(kMinVisibleFontMm + 0.3, cell_font_mm * (max_cw / w))
                                              : cell_font_mm;
+                            std::string emit_ln = ln;
+                            if (lidx + 1 < wrapped_cells[c].size() && !emit_ln.empty() && emit_ln.back() != ' ') {
+                                emit_ln.push_back(' ');
+                            }
                             page.ops.push_back(FpgOp{FpgOpKind::Node, 0, cid, "", {}, {}});
                             page.ops.push_back(FpgOp{FpgOpKind::Font, 0, fid, "", {fsz}, {}});
                             page.ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {0.10, 0.10, 0.12, 1.0}, {}});
-                            page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", ln, {cx + cell_pad_x, ty}, {}});
+                            page.ops.push_back(FpgOp{FpgOpKind::Text, 0, "", emit_ln, {cx + cell_pad_x, ty}, {}});
                             ty += cell_line_h;
                         }
                         doc.index.nodes[cid].push_back(NodeSpan{layout.cur_page, cx, row_y, col_w[c], row_h});

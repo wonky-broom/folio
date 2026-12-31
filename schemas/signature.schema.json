@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://folio-standard.org/schemas/v1.0/signature.schema.json",
+  "title": "Folio v1.0 signatures/*.sig.json",
+  "type": "object",
+  "required": ["alg", "created", "integrity_sha256", "public_key", "signature", "signer"],
+  "properties": {
+    "alg": { "type": "string", "minLength": 1 },
+    "created": { "type": "string", "format": "date-time" },
+    "integrity_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "public_key": { "type": "string", "pattern": "^[A-Za-z0-9+/]+=*$" },
+    "signature": { "type": "string", "pattern": "^[A-Za-z0-9+/]+=*$" },
+    "signer": { "type": "string", "minLength": 1 },
+    "scope": {
+      "oneOf": [
+        { "const": "document" },
+        { "type": "object", "required": ["pages"], "properties": { "pages": { "type": "array", "items": { "type": "integer", "minimum": 1 } } } }
+      ]
+    },
+    "field_id": { "type": "string", "minLength": 1 },
+    "ink": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number", "minimum": 0, "maximum": 1 }
+        }
+      }
+    },
+    "witness_of": { "type": "array", "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" } },
+    "appearance_sig": { "type": "string", "pattern": "^[A-Za-z0-9+/]+=*$" },
+    "authenticator_data": { "type": "string", "pattern": "^[A-Za-z0-9+/]+=*$" },
+    "client_data_json": { "type": "string", "pattern": "^[A-Za-z0-9+/]+=*$" },
+    "credential_id": { "type": "string", "pattern": "^[A-Za-z0-9+/]+=*$" },
+    "cert_chain": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9+/]+=*$" } },
+    "timestamp_token": { "type": "string", "pattern": "^[A-Za-z0-9+/]+=*$" },
+    "revocation_data": { "type": "string", "pattern": "^[A-Za-z0-9+/]+=*$" }
+  }
+}

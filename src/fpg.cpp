@@ -327,6 +327,19 @@ Result<FpgPage> FpgPage::parse(std::string_view src) {
                 if (endp != gid_s.c_str() + gid_s.size()) return fail("Invalid glyph ID");
                 ga.gid = static_cast<uint32_t>(gid_v);
                 std::string_view adv = item.substr(colon + 1);
+                std::string_view off;
+                size_t at = adv.find('@');
+                if (at != std::string_view::npos) {
+                    off = adv.substr(at + 1);
+                    adv = adv.substr(0, at);
+                    size_t ocomma = off.find(',');
+                    if (ocomma == std::string_view::npos ||
+                        !parse_double(off.substr(0, ocomma), ga.ox) ||
+                        !parse_double(off.substr(ocomma + 1), ga.oy)) {
+                        return fail("Invalid glyph @ox,oy offset");
+                    }
+                    ga.has_offset = true;
+                }
                 size_t comma = adv.find(',');
                 if (comma == std::string_view::npos) {
                     if (!parse_double(adv, ga.dx)) return fail("Invalid glyph dx");
@@ -428,6 +441,9 @@ std::string FpgPage::serialize() const {
                     if (i > 0) out += ";";
                     out += std::to_string(op.glyphs[i].gid) + ":" + fmt_num(op.glyphs[i].dx);
                     if (op.glyphs[i].has_dy) out += "," + fmt_num(op.glyphs[i].dy);
+                    if (op.glyphs[i].has_offset) {
+                        out += "@" + fmt_num(op.glyphs[i].ox) + "," + fmt_num(op.glyphs[i].oy);
+                    }
                 }
                 out += " " + json_escape_string(op.text_arg) + "\n";
                 break;
@@ -546,15 +562,9 @@ FpgAuditResult audit_fpg_page(const FpgPage& page,
                                               "Hidden-text violation (origin outside page bounds) on #node " +
                                               active_node + " at " + loc(op)});
                     }
-                    auto& acc = res.node_texts[active_node];
-                    auto ly = last_text_y.find(active_node);
-                    bool new_line = (ly != last_text_y.end() && std::fabs(y - ly->second) > 0.5);
-                    if (!acc.empty() && new_line && acc.back() != ' ' &&
-                        !op.text_arg.empty() && op.text_arg.front() != ' ') {
-                        acc.push_back(' ');
-                    }
-                    acc += op.text_arg;
-                    last_text_y[active_node] = y;
+                    // Direct stream-order concatenation (v1.0-rc2 Option A: explicit spaces, zero heuristics)
+                    res.node_texts[active_node] += op.text_arg;
+                    (void)last_text_y;
                 }
                 break;
             }

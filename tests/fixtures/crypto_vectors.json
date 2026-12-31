@@ -1,0 +1,30 @@
+{
+  "folio_spec": "1.0-rc2",
+  "ed25519": {
+    "fixture": "tests/fixtures/valid/03_signed_ed25519.folio",
+    "message_entry": "integrity.json",
+    "message_sha256": "6c6a61cec5adb31a7f3a9baf29228616a09819ad54893eb4791768b2c49632ce",
+    "public_key_base64": "vB8OuTzB3rS4VYG8tSjtF/bW2yeqezlQVW9/UQv3E2M=",
+    "signature_base64": "H6RN7sdRYUFkKKF0z04aESryfYzUsUzEUjAJ6wb08yEgOm5tAm6MPgakRR56JJVg6e8fUpwVu2hRls+deLJJAA==",
+    "signer": "Acme Billing <accounts@example.com>",
+    "notes": "Verify raw 64-byte RFC 8032 Ed25519 signature over the exact uncompressed bytes of integrity.json using the raw 32-byte public key."
+  },
+  "folio_enc_v1": {
+    "fixture": "tests/fixtures/valid/04_encrypted_passphrase.folio.enc",
+    "passphrase_utf8": "folio-test",
+    "magic": "FOLIOENC",
+    "version": 1,
+    "argon2id_version": "0x13",
+    "argon2id_parallelism": 1,
+    "argon2id_tag_len": 32,
+    "argon2_kib": 65536,
+    "argon2_passes": 3,
+    "salt_hex": "f486b5e9bb7811b17a2ca9e712fb5a20",
+    "nonce_hex": "ad9ae8f57243b61e08528323c9ce58d7748984e3bf4b70bb",
+    "aad_hex": "464f4c494f454e43010000010003000000f486b5e9bb7811b17a2ca9e712fb5a20ad9ae8f57243b61e08528323c9ce58d7748984e3bf4b70bb",
+    "mac_hex": "f8bf3ab879dd3b12716497f66301da57",
+    "ciphertext_len": 8890,
+    "plaintext_folio_sha256": "edaa2e14aa55081e1a3837d7c1519001034208a0ad4d98aba8f86510ba613426",
+    "notes": "Derive 32-byte key via Argon2id(passphrase, salt, t=argon2_passes, m=argon2_kib, p=1), then decrypt ciphertext with XChaCha20-Poly1305(key, nonce, aad=bytes[0..56], mac=bytes[57..72])."
+  }
+}

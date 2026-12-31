@@ -47,6 +47,9 @@ struct GlyphAdvance {
     double dx = 0.0;
     double dy = 0.0;
     bool has_dy = false;
+    double ox = 0.0;
+    double oy = 0.0;
+    bool has_offset = false;
 };
 
 struct FpgOp {

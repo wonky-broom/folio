@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://folio-standard.org/schemas/v1.0/overlay.schema.json",
+  "title": "Folio v1.0 overlays/*.json",
+  "type": "object",
+  "required": ["folio", "id", "items"],
+  "properties": {
+    "folio": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+    "id": { "type": "string", "minLength": 1 },
+    "author": { "type": "string" },
+    "created": { "type": "string", "format": "date-time" },
+    "layer": { "type": "string" },
+    "locked": { "type": "boolean" },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type", "page"],
+        "properties": {
+          "type": { "type": "string", "enum": ["highlight", "note", "rect", "ink"] },
+          "page": { "type": "integer", "minimum": 1 },
+          "bbox": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } },
+          "points": {
+            "type": "array",
+            "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } }
+          },
+          "lw": { "type": "number", "exclusiveMinimum": 0 },
+          "color": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": { "type": "number", "minimum": 0, "maximum": 1 }
+          },
+          "text": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://folio-standard.org/schemas/v1.0/forms.schema.json",
+  "title": "Folio v1.0 forms.json",
+  "type": "object",
+  "required": ["folio", "fields"],
+  "properties": {
+    "folio": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "page", "bbox"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$" },
+          "type": { "type": "string", "enum": ["text", "number", "date", "checkbox", "choice", "signature_box"] },
+          "page": { "type": "integer", "minimum": 1 },
+          "bbox": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } },
+          "required": { "type": "boolean" },
+          "min": { "type": "number" },
+          "max": { "type": "number" },
+          "max_length": { "type": "integer", "minimum": 1 },
+          "pattern": { "type": "string" },
+          "options": { "type": "array", "items": { "type": "string" } },
+          "formula": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://folio-standard.org/schemas/v1.0/semantic.schema.json",
+  "title": "Folio v1.0 semantic.json",
+  "$ref": "#/$defs/node",
+  "properties": { "type": { "const": "doc" } },
+  "$defs": {
+    "node": {
+      "type": "object",
+      "required": ["id", "type"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$" },
+        "type": {
+          "type": "string",
+          "enum": [
+            "doc", "section", "blockquote", "footnote",
+            "h1", "h2", "h3", "h4", "h5", "h6", "p", "code", "span", "link",
+            "list", "item", "table", "tr", "th", "td",
+            "figure", "caption", "math"
+          ]
+        },
+        "text": { "type": "string" },
+        "children": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+        "dir": { "type": "string", "enum": ["ltr", "rtl", "auto"] },
+        "lang": { "type": "string", "minLength": 2 },
+        "alt": { "type": "string" },
+        "latex": { "type": "string", "minLength": 1 },
+        "display": { "type": "boolean" },
+        "href": { "type": "string", "minLength": 1 },
+        "data_ref": { "type": "string", "pattern": "^data/.+" },
+        "ordered": { "type": "boolean" },
+        "colspan": { "type": "integer", "minimum": 1 },
+        "rowspan": { "type": "integer", "minimum": 1 }
+      },
+      "not": { "required": ["text", "children"] },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "math" } } },
+          "then": { "required": ["latex"] }
+        },
+        {
+          "if": { "properties": { "type": { "const": "link" } } },
+          "then": { "required": ["href"] }
+        }
+      ]
+    }
+  }
+}

@@ -252,6 +252,7 @@ JsonValue semantic_to_json(const SemanticNode& n) {
     if (n.href) o["href"] = *n.href;
     if (n.data_ref) o["data_ref"] = *n.data_ref;
     if (n.lang) o["lang"] = *n.lang;
+    if (n.dir) o["dir"] = *n.dir;
     if (n.ordered) o["ordered"] = *n.ordered;
     if (n.colspan) o["colspan"] = *n.colspan;
     if (n.rowspan) o["rowspan"] = *n.rowspan;
@@ -283,6 +284,7 @@ Result<SemanticNode> semantic_from_json(const JsonValue& j) {
     if (const auto* v = j.get("href"); v && v->is_string()) n.href = v->as_string();
     if (const auto* v = j.get("data_ref"); v && v->is_string()) n.data_ref = v->as_string();
     if (const auto* v = j.get("lang"); v && v->is_string()) n.lang = v->as_string();
+    if (const auto* v = j.get("dir"); v && v->is_string()) n.dir = v->as_string();
     if (const auto* v = j.get("ordered"); v && v->is_bool()) n.ordered = v->as_bool();
     if (const auto* v = j.get("colspan"); v && v->is_number()) n.colspan = v->as_int();
     if (const auto* v = j.get("rowspan"); v && v->is_number()) n.rowspan = v->as_int();
@@ -366,6 +368,12 @@ void collect_semantic_nodes(const SemanticNode& n,
     }
     if (n.type == "math" && (!n.latex || n.latex->empty())) {
         report.add_error("SEMANTIC_LATEX", "Math node '" + n.id + "' requires non-empty 'latex' attribute");
+    }
+    if (n.text && !n.children.empty()) {
+        report.add_error("SEMANTIC_MIXED", "Node '" + n.id + "' MUST NOT contain both 'text' and 'children'");
+    }
+    if (n.dir && *n.dir != "ltr" && *n.dir != "rtl" && *n.dir != "auto") {
+        report.add_error("SEMANTIC_DIR", "Invalid 'dir' on node '" + n.id + "' (must be ltr, rtl, or auto)");
     }
     for (const auto& c : n.children) collect_semantic_nodes(c, out, report);
 }
@@ -1077,9 +1085,7 @@ ValidationReport Document::validate() const {
             if (node_map.find(nid) == node_map.end()) {
                 report.add_error("FPG_NODE", "Page " + std::to_string(i + 1) + " references unknown #node " + nid);
             }
-            auto& acc = visual_node_texts[nid];
-            if (!acc.empty()) acc.push_back(' ');
-            acc += txt;
+            visual_node_texts[nid] += txt;
         }
     }
 
@@ -1258,9 +1264,7 @@ void resync_touched_semantic_nodes(Document& doc, const std::set<std::string>& t
                                     doc.manifest.pages[i].width, doc.manifest.pages[i].height, doc.manifest);
         for (const auto& [nid, txt] : audit.node_texts) {
             if (touched.count(nid) == 0) continue;
-            auto& acc = vis_map[nid];
-            if (!acc.empty()) acc.push_back(' ');
-            acc += txt;
+            vis_map[nid] += txt;
         }
     }
     update_semantic_text_from_map(doc.semantic, touched, vis_map);
