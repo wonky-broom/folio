@@ -443,10 +443,15 @@
       </label>
       <div class="sample-row">
         <span style="width:100%;font-size:12px;color:#64748b;font-weight:600">Or try a 5-second split-screen sample (Visual vs. Agent Layer):</span>
+        <button class="sample-btn" data-sample="samples/arxiv_research_paper.folio">arXiv 2-Col Math Paper</button>
+        <button class="sample-btn" data-sample="samples/floorplan_layers.folio">CAD Floorplan (#layers)</button>
+        <button class="sample-btn" data-sample="samples/witnessed_binder_pack.folio">3-Party Witnessed Binder</button>
+        <button class="sample-btn" data-sample="samples/calculated_order_form.folio">Calculated Form (No JS)</button>
+        <button class="sample-btn" data-sample="samples/redacted_incident_report.folio">Redacted Report</button>
+        <button class="sample-btn" data-sample="samples/expense_report_dataset.folio">Expense Chart + CSV</button>
         <button class="sample-btn" data-sample="samples/invoice.folio">Signed Invoice</button>
         <button class="sample-btn" data-sample="samples/invoice_landscape.folio">Landscape Invoice (9 Cols)</button>
         <button class="sample-btn" data-sample="samples/financial_export.folio">Landscape P&amp;L Export</button>
-        <button class="sample-btn" data-sample="samples/expense_report_dataset.folio">Expense Chart + CSV</button>
         <button class="sample-btn" data-sample="samples/company_memo.folio">Signed Company Memo</button>
         <button class="sample-btn" data-sample="samples/service_contract.folio">2-Col Contract</button>
         <button class="sample-btn" data-sample="samples/intake_form.folio">Safety Form</button>
@@ -454,9 +459,7 @@
         <button class="sample-btn" data-sample="samples/print_shop_brochure_dl.folio">DL Brochure (99×210)</button>
         <button class="sample-btn" data-sample="samples/promo_flyer_a5.folio">A5 Flyer (148×210)</button>
         <button class="sample-btn" data-sample="samples/markdown_guide.folio">Pretty Markdown</button>
-        <button class="sample-btn" data-sample="samples/report.folio">Audit Report</button>
         <button class="sample-btn" data-sample="samples/technical_spec.folio">Tech Spec</button>
-        <button class="sample-btn" data-sample="samples/academic_paper.folio">Research Paper</button>
         <button class="sample-btn" data-sample="samples/medical_summary.folio">Medical Summary</button>
         <button class="sample-btn" data-sample="samples/resume_cv.folio">Resume / CV</button>
         <button class="sample-btn" data-sample="samples/spec.folio">Folio v1.0 Spec</button>
@@ -1350,10 +1353,15 @@
   const sampleParam = qs.get('sample');
   const urlParam = qs.get('url');
   const sampleMap = {
+    arxiv_research_paper: 'samples/arxiv_research_paper.folio',
+    floorplan_layers: 'samples/floorplan_layers.folio',
+    witnessed_binder_pack: 'samples/witnessed_binder_pack.folio',
+    calculated_order_form: 'samples/calculated_order_form.folio',
+    redacted_incident_report: 'samples/redacted_incident_report.folio',
+    expense_report_dataset: 'samples/expense_report_dataset.folio',
     invoice: 'samples/invoice.folio',
     invoice_landscape: 'samples/invoice_landscape.folio',
     financial_export: 'samples/financial_export.folio',
-    expense_report_dataset: 'samples/expense_report_dataset.folio',
     company_memo: 'samples/company_memo.folio',
     service_contract: 'samples/service_contract.folio',
     intake_form: 'samples/intake_form.folio',
@@ -1361,9 +1369,7 @@
     print_shop_brochure_dl: 'samples/print_shop_brochure_dl.folio',
     promo_flyer_a5: 'samples/promo_flyer_a5.folio',
     markdown_guide: 'samples/markdown_guide.folio',
-    report: 'samples/report.folio',
     technical_spec: 'samples/technical_spec.folio',
-    academic_paper: 'samples/academic_paper.folio',
     medical_summary: 'samples/medical_summary.folio',
     resume_cv: 'samples/resume_cv.folio',
     spec: 'samples/spec.folio',

@@ -20,6 +20,7 @@ __pycache__/
 *.folio
 *.folio.enc
 !docs/samples/*.folio
+!docs/samples/*.folio.enc
 !tests/fixtures/**/*.folio
 !tests/fixtures/**/*.folio.enc
 *.pwg
