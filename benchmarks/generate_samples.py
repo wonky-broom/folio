@@ -260,8 +260,8 @@ def make_two_col_contract_odt(odt_path: Path) -> None:
         <table:table-cell table:style-name="S.Hdr"><text:p text:style-name="PHdr">Signed for Client</text:p></table:table-cell>
       </table:table-row>
       <table:table-row table:style-name="Sig.Row">
-        <table:table-cell table:style-name="S.Cell"><text:p text:style-name="PCell">Name: Alex Mercer (Director)</text:p><text:p text:style-name="PCell">Date: 2026-12-31</text:p></table:table-cell>
-        <table:table-cell table:style-name="S.Cell"><text:p text:style-name="PCell">Name: Jordan Lee (VP Operations)</text:p><text:p text:style-name="PCell">Date: 2026-12-31</text:p></table:table-cell>
+        <table:table-cell table:style-name="S.Cell"><text:p text:style-name="PCell">Name: John Smith (Director)</text:p><text:p text:style-name="PCell">Date: 2026-12-31</text:p></table:table-cell>
+        <table:table-cell table:style-name="S.Cell"><text:p text:style-name="PCell">Name: John Smith (VP Operations)</text:p><text:p text:style-name="PCell">Date: 2026-12-31</text:p></table:table-cell>
       </table:table-row>
     </table:table>
   </office:text></office:body>
@@ -282,10 +282,10 @@ MD_SAMPLES: dict[str, tuple[str, str]] = {
 | Field | Value |
 | --- | --- |
 | Legal Entity Name | Bayside Cold Chain Logistics Pty Ltd |
-| Tax / Business ID | ABN 88 210 449 312 |
-| Primary Site Contact | Morgan Taylor — Site Safety Officer |
-| Direct Phone | +61 7 5550 1842 |
-| Billing Email | ap@baysidelogistics.example |
+| Tax / Business ID | ABN 00 000 000 000 |
+| Primary Site Contact | John Smith — Site Safety Officer |
+| Direct Phone | +00 0 0000 0000 |
+| Billing Email | john.smith@example.com |
 | Site Address | 14 Portside Drive, Townsville QLD 4810 |
 
 ## 2. Site Hazard & Access Checklist
@@ -302,7 +302,7 @@ MD_SAMPLES: dict[str, tuple[str, str]] = {
 
 - **Preferred Channel:** `[X] Email`   `[ ] SMS`   `[X] Phone`
 - **Purchase Order Required:** `[X] Yes — PO Prefix: BCC-2026-`
-- **Emergency Contact:** Control Room (+61 7 5550 1999, 24/7)
+- **Emergency Contact:** Control Room (+00 0 0000 0000, 24/7)
 
 ## 4. Declaration
 
@@ -363,10 +363,10 @@ bool validate_frame(std::span<const uint8_t> buf) {
 
 | Field | Detail |
 | --- | --- |
-| Patient Name | Samira Patel (DOB: 1984-05-19) |
-| Episode ID | `ENC-2026-88412` |
+| Patient Name | John Smith (DOB: 1980-01-01) |
+| Episode ID | `ENC-0000-00000` |
 | Admission / Discharge | 2026-12-28 to 2026-12-29 |
-| Attending Clinician | Dr. Chris Evans (General Medicine) |
+| Attending Clinician | Dr. John Smith (General Medicine) |
 | Primary Diagnosis | Uncomplicated community-acquired pneumonia (resolving) |
 | Known Allergies | **Penicillin (rash / urticaria)** — avoid beta-lactams |
 
@@ -394,7 +394,7 @@ bool validate_frame(std::span<const uint8_t> buf) {
         "Open Document Systems Lab",
         """# Deterministic Dual-Layer Document Containers for Tool-Using Language Models
 
-**Authors:** A. Rivera, K. Chen, R. Zamperoni  
+**Authors:** John Smith, John Smith  
 **Date:** December 2026  
 **Keywords:** archival formats, deterministic parsing, LLM document pipelines, Ed25519
 
@@ -421,12 +421,12 @@ Separating human rendering from machine semantics inside a single content-addres
 """,
     ),
     "resume_cv": (
-        "Taylor Brooks",
-        """# Taylor Brooks — Principal Systems Engineer
+        "John Smith",
+        """# John Smith — Principal Systems Engineer
 
 **Location:** Brisbane, Australia (Remote / Hybrid)  
-**Email:** taylor.brooks@example.com  
-**Portfolio:** https://github.com/example/taylor-brooks
+**Email:** john.smith@example.com  
+**Portfolio:** https://github.com/example/john-smith
 
 ## Summary
 
@@ -472,7 +472,7 @@ def main() -> int:
         make_landscape_table_odt(
             inv_land_odt,
             "Enterprise Multi-Site Procurement Invoice — PO-2026-9941 (Landscape)",
-            "Supplier: Vertex Industrial Supply Pty Ltd (ABN 44 901 223 118) | Client: Northern Rail Infrastructure | Issued: 2026-12-31 | Terms: Net 30 Days",
+            "Supplier: Vertex Industrial Supply Pty Ltd (ABN 00 000 000 000) | Client: Northern Rail Infrastructure | Issued: 2026-12-31 | Terms: Net 30 Days",
             [18, 22, 62, 24, 14, 24, 20, 24, 27],
             ["SKU", "Cost Ctr", "Line Item Description", "Site", "Qty", "Unit (AUD)", "Disc %", "GST (10%)", "Total (AUD)"],
             [
@@ -482,13 +482,13 @@ def main() -> int:
                 ["VTX-442", "CC-520", "Weatherproof Polycarbonate Enclosure 600x400", "Signal Box 4", "4", "$420.00", "0%", "$168.00", "$1,848.00"],
                 ["VTX-515", "CC-605", "On-site Calibration & NATA Traceable Cert", "All Sites", "1", "$1,450.00", "0%", "$145.00", "$1,595.00"],
                 ["VTX-601", "CC-605", "Express Heavy Freight & Tailgate Delivery", "Townsville", "1", "$340.00", "0%", "$34.00", "$374.00"],
-                ["TOTAL", "", "6 Line Items — Payable to BSB 064-000 Acct 9876 5432", "", "32", "", "", "$920.30", "$10,123.30"],
+                ["TOTAL", "", "6 Line Items — Payable to BSB 000-000 Acct 0000 0000", "", "32", "", "", "$920.30", "$10,123.30"],
             ],
             "Landscape A4 (297x210 mm) native ODT -> Folio conversion. All 9 columns remain intact in semantic.json and Markdown with zero OCR.",
         )
         inv_land_u = tdir / "invoice_landscape_u.folio"
         run([str(FOLIO_BIN), "import", str(inv_land_odt), str(inv_land_u), "Vertex Industrial Supply"])
-        run([str(FOLIO_BIN), "sign", str(inv_land_u), str(sk), "Vertex Accounts <ar@vertex.example>", str(OUT_DIR / "invoice_landscape.folio")])
+        run([str(FOLIO_BIN), "sign", str(inv_land_u), str(sk), "John Smith <john.smith@example.com>", str(OUT_DIR / "invoice_landscape.folio")])
 
         # 2. Landscape 12-Month / Quarterly P&L Financial Export (via ODT)
         fin_odt = tdir / "financial_export.odt"
@@ -518,7 +518,7 @@ def main() -> int:
         make_two_col_contract_odt(ctr_odt)
         ctr_u = tdir / "service_contract_u.folio"
         run([str(FOLIO_BIN), "import", str(ctr_odt), str(ctr_u), "Horizon Cloud Operations"])
-        run([str(FOLIO_BIN), "sign", str(ctr_u), str(sk), "Alex Mercer <legal@horizon.example>", str(OUT_DIR / "service_contract.folio")])
+        run([str(FOLIO_BIN), "sign", str(ctr_u), str(sk), "John Smith <john.smith@example.com>", str(OUT_DIR / "service_contract.folio")])
 
         # 4. Markdown-based diverse samples
         for slug, (author, md_text) in MD_SAMPLES.items():
@@ -532,11 +532,9 @@ def main() -> int:
             "invoice_landscape",
             "service_contract",
             "intake_form",
-            "report",
             "technical_spec",
             "financial_export",
             "medical_summary",
-            "academic_paper",
             "resume_cv",
             "spec",
         ]

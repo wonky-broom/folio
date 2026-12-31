@@ -892,7 +892,7 @@ cd folio &amp;&amp; make all test
 
 <span class="c-dim"># Sign with audited Ed25519 and optionally seal with Argon2id + XChaCha20-Poly1305</span>
 ./build/folio keygen author.sk author.pk
-./build/folio sign spec.folio author.sk "Jane Doe &lt;jane@example.com&gt;" spec-signed.folio
+./build/folio sign spec.folio author.sk "John Smith &lt;john.smith@example.com&gt;" spec-signed.folio
 ./build/folio encrypt spec-signed.folio spec-signed.folio.enc "my-secret-passphrase"
 
 <span class="c-dim"># Extract clean AI-ready Markdown, export vector PDF, or render PNG/PWG</span>

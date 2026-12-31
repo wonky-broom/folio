@@ -147,7 +147,7 @@ static void build_arxiv_paper(const std::string& out_dir) {
     Document doc;
     doc.manifest.id = "urn:folio:sample:arxiv-2612-04192";
     doc.manifest.title = "Deterministic Dual-Layer Containers for Verifiable Agentic Document Parsing";
-    doc.manifest.authors = {"A. Rivera", "K. Chen", "R. Zamperoni"};
+    doc.manifest.authors = {"John Smith"};
     doc.manifest.created = "2026-12-31T00:00:00Z";
     doc.manifest.generator = "libfolio 1.0";
 
@@ -173,7 +173,7 @@ static void build_arxiv_paper(const std::string& out_dir) {
     // Centered Title & Author Block
     b.text(p1, 1, "h1", "Deterministic Dual-Layer Containers for Verifiable", "f_sbold", 5.6, 36, 27, 0.05, 0.05, 0.08, 140);
     b.text(p1, 1, "h1", "Agentic Document Parsing and Archival Longevity", "f_sbold", 5.6, 39, 34, 0.05, 0.05, 0.08, 135);
-    b.text(p1, 1, "p", "Alex Rivera (1)     Kai Chen (1)     Robert Zamperoni (2)", "f_serif", 3.6, 56, 43, 0.12, 0.14, 0.18, 100);
+    b.text(p1, 1, "p", "John Smith (1)     John Smith (2)", "f_serif", 3.6, 74, 43, 0.12, 0.14, 0.18, 100);
     b.text(p1, 1, "p", "(1) Open Document Systems Lab   (2) Folio Working Group   |   contact@folio.example", "f_sital", 3.0, 42, 48.5, 0.30, 0.33, 0.38, 130);
 
     // Abstract box
@@ -277,9 +277,9 @@ static void build_arxiv_paper(const std::string& out_dir) {
 
     b.text(p1, 1, "h2", "References", "f_sbold", 3.8, 109, ry + 3.5, 0.06, 0.08, 0.12, 83);
     ry += 6.5;
-    ry = b.para(p1, 1, "[1] R. Zamperoni. The Folio Document Standard v1.0. Community Specification License 1.0, 2026.", "f_serif", 2.8, 109, ry, 83, 0.22, 0.24, 0.28);
+    ry = b.para(p1, 1, "[1] John Smith. The Folio Document Standard v1.0. Community Specification License 1.0, 2026.", "f_serif", 2.8, 109, ry, 83, 0.22, 0.24, 0.28);
     ry = b.para(p1, 1, "[2] ISO 32000-2: Document management — Portable document format (PDF 2.0), 2020.", "f_serif", 2.8, 109, ry, 83, 0.22, 0.24, 0.28);
-    ry = b.para(p1, 1, "[3] L. Vaillant. Monocypher 4.0.2: Audited Ed25519, Argon2id & XChaCha20-Poly1305, 2024.", "f_serif", 2.8, 109, ry, 83, 0.22, 0.24, 0.28);
+    ry = b.para(p1, 1, "[3] John Smith. Audited Ed25519, Argon2id & XChaCha20-Poly1305, 2024.", "f_serif", 2.8, 109, ry, 83, 0.22, 0.24, 0.28);
 
     save_validate_pdf(doc, "arxiv_research_paper", out_dir);
 }
@@ -471,7 +471,7 @@ static void build_calculated_form(const std::string& out_dir) {
                  {0.39, 0.36}, {0.44, 0.62}, {0.52, 0.46}, {0.60, 0.60}, {0.72, 0.44}, {0.88, 0.56}},
                 {{0.10, 0.78}, {0.46, 0.75}, {0.84, 0.76}}
             };
-            auto st = doc.sign_field(signer, "Alex Morgan (Operations Director)", "2026-12-31T02:30:00Z", "client_sig", ink);
+            auto st = doc.sign_field(signer, "John Smith (Operations Director)", "2026-12-31T02:30:00Z", "client_sig", ink);
             if (!st) { std::cerr << "sign_field failed: " << st.error().message << "\n"; std::exit(1); }
         }
 
@@ -531,9 +531,9 @@ static void build_witnessed_binder(const std::string& out_dir) {
         b.text(pg, 1, "p", who, "f_body", 3.2, 25, sy + 13, 0.10, 0.12, 0.16, 155);
         b.text(pg, 1, "p", note, "f_mono", 2.5, 25, sy + 17.8, 0.32, 0.36, 0.42, 155);
     };
-    sig_box(y + 4, "Signature 1 — Service Provider (Ed25519)", "Alex Mercer <alex@provider.example>", "Covers canonical integrity.json SHA-256");
-    sig_box(y + 28, "Signature 2 — Client Counter-Signature (Ed25519)", "Jordan Lee <jordan@client.example>", "Appended without invalidating Signature 1");
-    sig_box(y + 52, "Signature 3 — Independent Witness Attestation (witness_of)", "Samira Patel <witness@notary.example>", "Cryptographically attests Sig 1 + Sig 2 + integrity.json via appearance_sig");
+    sig_box(y + 4, "Signature 1 — Service Provider (Ed25519)", "John Smith <john.smith@example.com>", "Covers canonical integrity.json SHA-256");
+    sig_box(y + 28, "Signature 2 — Client Counter-Signature (Ed25519)", "John Smith <john.smith@example.com>", "Appended without invalidating Signature 1");
+    sig_box(y + 52, "Signature 3 — Independent Witness Attestation (witness_of)", "John Smith <john.smith@example.com>", "Cryptographically attests Sig 1 + Sig 2 + integrity.json via appearance_sig");
 
     // Declare a signature_box for the Witness so sign_field can bind ink + witness_of!
     FormSchema bfs;
@@ -551,12 +551,12 @@ static void build_witnessed_binder(const std::string& out_dir) {
     Ed25519Signer s2(Ed25519KeyPair::generate().value());
     Ed25519Signer s3(Ed25519KeyPair::generate().value());
 
-    d.sign(s1, "Alex Mercer <alex@provider.example>", "2026-12-31T01:00:00Z", "provider");
-    d.sign(s2, "Jordan Lee <jordan@client.example>", "2026-12-31T01:05:00Z", "client");
+    d.sign(s1, "John Smith <john.smith@example.com>", "2026-12-31T01:00:00Z", "provider");
+    d.sign(s2, "John Smith <john.smith@example.com>", "2026-12-31T01:05:00Z", "client");
     std::vector<std::vector<std::array<double, 2>>> ink = {
         {{0.10, 0.72}, {0.26, 0.25}, {0.42, 0.70}, {0.58, 0.35}, {0.82, 0.62}}
     };
-    auto wf = d.sign_field(s3, "Samira Patel (Witness) <witness@notary.example>", "2026-12-31T01:10:00Z",
+    auto wf = d.sign_field(s3, "John Smith (Witness) <john.smith@example.com>", "2026-12-31T01:10:00Z",
                            "witness_sig", ink, "witness",
                            {"signatures/provider.sig.json", "signatures/client.sig.json"});
     if (!wf) { std::cerr << "sign_field failed: " << wf.error().message << "\n"; std::exit(1); }

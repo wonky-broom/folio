@@ -362,7 +362,7 @@ static void build_dl_brochure(const std::string& out_dir, const std::string& png
     na.add_text(p1, 1, "item", "• Digital compliance logs on every visit", "f_body", 3.1, 15, 163, 0.14, 0.18, 0.22, 70);
     na.add_text(p1, 1, "item", "• Zero disruption after-hours service", "f_body", 3.1, 15, 170, 0.14, 0.18, 0.22, 70);
     na.add_text(p1, 1, "item", "• Fixed annual pricing with 100% guarantee", "f_body", 3.1, 15, 177, 0.14, 0.18, 0.22, 70);
-    na.add_text(p1, 1, "p", "www.ecoshield.example  |  1300 555 019", "f_bold", 3.0, 15, 198, 0.06, 0.34, 0.28, 75);
+    na.add_text(p1, 1, "p", "www.ecoshield.example  |  0000 000 000", "f_bold", 3.0, 15, 198, 0.06, 0.34, 0.28, 75);
     doc.pages.push_back(std::move(p1));
 
     // Page 2: Back DL Panel (99 x 210 mm)
