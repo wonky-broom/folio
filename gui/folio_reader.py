@@ -2665,6 +2665,27 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
         entry.grab_focus()
 
     def _prompt_add_sig_box(self, page_idx: int, x: float, y: float, w: float, h: float):
+        if self.doc_info and self.doc_info.get("signatures"):
+            self._tool_buttons["select"].set_active(True)
+            self._show_message(
+                "Document Already Signed",
+                "Cannot add new signature boxes to a signed document — all signature boxes must be placed before signing.",
+                error=True,
+            )
+            return
+
+        # Pre-check overlap against existing signature boxes on the same page
+        for f in (self.doc_info or {}).get("forms", []):
+            if f.get("type") == "signature_box" and f.get("page") == page_idx + 1:
+                bx, by, bw, bh = f.get("bbox", [0, 0, 0, 0])
+                if x < bx + bw and x + w > bx and y < by + bh and y + h > by:
+                    self._show_message(
+                        "Overlapping Signature Box",
+                        f"This box overlaps existing signature box '{f.get('id')}'. Please draw it in a clear area.",
+                        error=True,
+                    )
+                    return
+
         existing_ids = {f.get("id", "") for f in (self.doc_info or {}).get("forms", [])}
         n = 1
         while f"sig_{n}" in existing_ids:
@@ -3282,56 +3303,64 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
         brow.set_halign(Gtk.Align.END)
         b_clr = Gtk.Button(label="Clear")
         b_c = Gtk.Button(label="Cancel")
+        b_as = Gtk.Button(label="Sign & Save As…")
         b_sign = Gtk.Button(label="Sign in Box")
         b_sign.add_css_class("suggested-action")
         brow.append(b_clr)
         brow.append(b_c)
+        brow.append(b_as)
         brow.append(b_sign)
         box.append(brow)
 
         b_clr.connect("clicked", lambda _b: (strokes.clear(), cur_stroke.clear(), render_pad()))
         b_c.connect("clicked", lambda _b: dlg.close())
 
-        def do_sign(_b):
+        def execute_sign(out_path: str, sk: str, signer: str):
+            is_signed = bool(self.doc_info and self.doc_info.get("signatures"))
+            has_editable = bool(self.doc_info) and any(
+                f.get("type") != "signature_box" for f in self.doc_info.get("forms", [])
+            )
+            if not is_signed and has_editable:
+                fres = self.engine.flatten_forms(self.form_values, out_path)
+                if not fres.get("ok"):
+                    self._show_message("Flatten Before Sign Failed", fres.get("error", "Unknown error"), error=True)
+                    return
+            res = self.engine.sign_field(sk, signer, field_id, strokes, out_path)
+            if res.get("ok"):
+                self._apply_doc_info(res, out_path, keep_page=True)
+                self._set_status(f"Signed inside '{field_id}' with Ed25519 + bound ink -> {os.path.basename(out_path)}")
+            else:
+                self._show_message("Sign Field Failed", res.get("error", "Unknown error"), error=True)
+
+        def do_sign(save_as: bool):
             if not strokes:
                 self._show_message("Draw Signature", "Please draw your signature in the pad first.", error=True)
+                return
+            is_signed = bool(self.doc_info and self.doc_info.get("signatures"))
+            has_editable = bool(self.doc_info) and any(
+                f.get("type") != "signature_box" for f in self.doc_info.get("forms", [])
+            )
+            if not is_signed and has_editable and self.form_errors:
+                self._show_message(
+                    "Incomplete Form",
+                    f"Please fix form validation before signing: {self.form_errors[0].get('message', '')}",
+                    error=True,
+                )
                 return
             sk = e_key.get_text().strip()
             signer = e_signer.get_text().strip() or "Signer"
             if not os.path.isfile(sk):
                 pk = sk[:-3] + ".pk" if sk.endswith(".sk") else sk + ".pk"
                 self.engine.keygen(sk, pk)
-            out_path = self.current_path or str(Path.home() / "signed.folio")
-
-            # If unsigned document still has editable form fields, flatten values first so
-            # the Ed25519 signature seals the exact entered & calculated values on disk.
-            is_signed = bool(self.doc_info and self.doc_info.get("signatures"))
-            has_editable = bool(self.doc_info) and any(
-                f.get("type") != "signature_box" for f in self.doc_info.get("forms", [])
-            )
-            if not is_signed and has_editable:
-                if self.form_errors:
-                    self._show_message(
-                        "Incomplete Form",
-                        f"Please fix form validation before signing: {self.form_errors[0].get('message', '')}",
-                        error=True,
-                    )
-                    return
-                fres = self.engine.flatten_forms(self.form_values, out_path)
-                if not fres.get("ok"):
-                    dlg.close()
-                    self._show_message("Flatten Before Sign Failed", fres.get("error", "Unknown error"), error=True)
-                    return
-
-            res = self.engine.sign_field(sk, signer, field_id, strokes, out_path)
             dlg.close()
-            if res.get("ok"):
-                self._apply_doc_info(res, out_path, keep_page=True)
-                self._set_status(f"Flattened & signed inside '{field_id}' with Ed25519 + bound ink -> {os.path.basename(out_path)}")
+            if not save_as and self.current_path and self.current_path.endswith(".folio"):
+                execute_sign(self.current_path, sk, signer)
             else:
-                self._show_message("Sign Field Failed", res.get("error", "Unknown error"), error=True)
+                stem = Path(self.current_path or "signed.folio").stem
+                self._choose_save_folio("Save Signed Document", f"{stem}-signed.folio", lambda p: execute_sign(p, sk, signer))
 
-        b_sign.connect("clicked", do_sign)
+        b_as.connect("clicked", lambda _b: do_sign(True))
+        b_sign.connect("clicked", lambda _b: do_sign(False))
         dlg.present()
 
     def _on_flatten_forms(self):

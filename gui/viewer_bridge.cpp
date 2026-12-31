@@ -920,16 +920,26 @@ const char* folio_viewer_add_sig_box(void* handle, int page_1idx, double x, doub
     if (pidx < 0 || size_t(pidx) >= s->doc->pages.size()) {
         return return_error(s, "Invalid page index for signature box");
     }
+    if (!s->doc->signatures.empty()) {
+        return return_error(s, "Cannot add signature boxes to an already-signed document. Place all signature boxes before signing.");
+    }
     if (!s->doc->forms) {
         s->doc->forms = folio::FormSchema{};
     }
+    double bw = std::max(14.0, w);
+    double bh = std::max(10.0, h);
     for (const auto& f : s->doc->forms->fields) {
         if (f.id == field_id) {
             return return_error(s, std::string("Form field ID already exists: ") + field_id);
         }
+        if (f.type == "signature_box" && f.page == page_1idx) {
+            bool overlaps = (x < f.bbox[0] + f.bbox[2] && x + bw > f.bbox[0] &&
+                             y < f.bbox[1] + f.bbox[3] && y + bh > f.bbox[1]);
+            if (overlaps) {
+                return return_error(s, std::string("Signature box overlaps existing signature box '") + f.id + "'. Place it in a clear area.");
+            }
+        }
     }
-    double bw = std::max(14.0, w);
-    double bh = std::max(10.0, h);
     folio::FormField fld;
     fld.id = field_id;
     fld.type = "signature_box";
