@@ -1429,11 +1429,52 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
         has_forms = bool(info.get("forms"))
         self.form_bar.set_visible(has_forms)
         if has_forms:
+            # Auto-seed initial field values from overlapping semantic nodes so formulas work on the first edit
+            nodes = info.get("nodes", [])
+            for fld in info.get("forms", []):
+                fid = fld.get("id", "")
+                ftype = fld.get("type", "text")
+                if ftype == "signature_box" or fld.get("formula"):
+                    continue
+                bx, by, bw, bh = fld.get("bbox", [0, 0, 0, 0])
+                pg = fld.get("page", 1)
+                matched = []
+                for nd in nodes:
+                    if nd.get("page") != pg:
+                        continue
+                    nx, ny, nw, nh = nd.get("x", 0.0), nd.get("y", 0.0), nd.get("w", 0.0), nd.get("h", 0.0)
+                    cx, cy = nx + nw * 0.5, ny + nh * 0.5
+                    if (bx - 1.5 <= cx <= bx + bw + 1.5) and (by - 1.5 <= cy <= by + bh + 1.5):
+                        t = (nd.get("text") or "").strip()
+                        if t:
+                            matched.append(t)
+                if matched:
+                    raw = " ".join(matched).strip()
+                    if ftype == "checkbox":
+                        self.form_values[fid] = "true" if raw.upper() in ("X", "✓", "TRUE", "YES", "1") else "false"
+                    elif ftype == "number":
+                        cleaned = raw.replace("$", "").replace(",", "").strip()
+                        self.form_values[fid] = cleaned
+                    else:
+                        self.form_values[fid] = raw
+                elif ftype == "checkbox":
+                    self.form_values[fid] = "false"
+
+            ev = self.engine.eval_forms(self.form_values)
+            if ev.get("ok"):
+                self.form_computed = ev.get("computed", {})
+                self.form_errors = ev.get("errors", [])
+
             editable_cnt = sum(1 for f in info.get("forms", []) if f.get("type") != "signature_box")
             self.btn_flatten_form.set_visible(editable_cnt > 0)
-            self.form_bar_lbl.set_label(
-                f"Interactive Zero-JS Form ({len(info.get('forms', []))} fields) — click any field to edit or signature box to draw & sign"
-            )
+            if self.form_errors:
+                self.form_bar_lbl.set_label(
+                    f"Form: {len(self.form_errors)} notice(s) — {self.form_errors[0].get('message', '')}"
+                )
+            else:
+                self.form_bar_lbl.set_label(
+                    f"Interactive Zero-JS Form ({len(info.get('forms', []))} fields) — click any field to edit or signature box to draw & sign"
+                )
         self.selected_markup = -1
         self.editing_markup = -1
         self._update_markup_buttons()
@@ -2049,14 +2090,14 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
                             draw.text((x0 + 6, y0 + 5), "Click to Draw & Sign (Ed25519)", fill=(29, 78, 216, 235), font=fnt)
                     elif fld.get("formula"):
                         if fid in self.form_computed:
-                            draw.rectangle([x0 + 1, y0 + 1, x1 - 1, y1 - 1], fill=(236, 253, 245, 245), outline=(16, 185, 129, 220), width=2)
+                            draw.rectangle([x0, y0, x1, y1], fill=(236, 253, 245, 255), outline=(16, 185, 129, 255), width=2)
                             fnt = _load_pil_font(max(10, int(bh * 0.45 * ppm)))
                             draw.text((x0 + 5, y0 + max(2, int(bh * 0.22 * ppm))), f"{self.form_computed[fid]:,.2f}", fill=(6, 95, 70, 255), font=fnt)
                         else:
                             draw.rectangle([x0, y0, x1, y1], fill=(16, 185, 129, 25), outline=(16, 185, 129, 140), width=1)
                     elif ftype == "checkbox":
                         if fid in self.form_values:
-                            draw.rectangle([x0 + 1, y0 + 1, x1 - 1, y1 - 1], fill=(255, 255, 255, 245), outline=(37, 99, 235, 220), width=2)
+                            draw.rectangle([x0, y0, x1, y1], fill=(255, 255, 255, 255), outline=(37, 99, 235, 255), width=2)
                             if self.form_values[fid] == "true":
                                 draw.line([(x0 + 3, y0 + 3), (x1 - 3, y1 - 3)], fill=(29, 78, 216, 255), width=2)
                                 draw.line([(x0 + 3, y1 - 3), (x1 - 3, y0 + 3)], fill=(29, 78, 216, 255), width=2)
@@ -2064,7 +2105,7 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
                             draw.rectangle([x0, y0, x1, y1], fill=(37, 99, 235, 25), outline=(37, 99, 235, 160), width=1)
                     else:
                         if fid in self.form_values:
-                            draw.rectangle([x0 + 1, y0 + 1, x1 - 1, y1 - 1], fill=(255, 255, 255, 248), outline=(37, 99, 235, 220), width=2)
+                            draw.rectangle([x0, y0, x1, y1], fill=(255, 255, 255, 255), outline=(37, 99, 235, 255), width=2)
                             fnt = _load_pil_font(max(10, int(bh * 0.45 * ppm)))
                             draw.text((x0 + 5, y0 + max(2, int(bh * 0.22 * ppm))), self.form_values[fid], fill=(15, 23, 42, 255), font=fnt)
                         else:
@@ -3001,7 +3042,12 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
 
         b_c.connect("clicked", lambda _b: dlg.close())
         b_ok.connect("clicked", on_apply)
+        if not (ftype == "choice" and opts):
+            widget.connect("activate", on_apply)
         dlg.present()
+        widget.grab_focus()
+        if not (ftype == "choice" and opts):
+            widget.select_region(0, -1)
 
     def _open_signature_pad_dialog(self, field_id: str):
         dlg = Gtk.Window(title=f"Sign in Box: {field_id} (Ed25519)", transient_for=self, modal=True)
@@ -3018,56 +3064,61 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
         strokes: list[list[list[float]]] = []
         cur_stroke: list[list[float]] = []
 
-        pad = Gtk.DrawingArea()
-        pad.set_content_width(440)
-        pad.set_content_height(140)
+        PAD_W, PAD_H = 440, 150
+        pad = Gtk.Picture()
+        pad.set_can_shrink(False)
+        pad.set_size_request(PAD_W, PAD_H)
+        pad.set_halign(Gtk.Align.CENTER)
         pad.add_css_class("card")
+        pad.set_cursor(Gdk.Cursor.new_from_name("crosshair"))
 
-        def draw_pad(_area, cr, width, height):
-            cr.set_source_rgb(1.0, 1.0, 0.97)
-            cr.rectangle(0, 0, width, height)
-            cr.fill()
-            cr.set_source_rgb(0.75, 0.80, 0.88)
-            cr.set_line_width(1.0)
-            cr.rectangle(0.5, 0.5, width - 1, height - 1)
-            cr.stroke()
-            cr.set_source_rgb(0.08, 0.16, 0.48)
-            cr.set_line_width(2.4)
-            for s in strokes + ([cur_stroke] if len(cur_stroke) >= 2 else []):
-                if len(s) < 2:
-                    continue
-                cr.move_to(s[0][0] * width, s[0][1] * height)
-                for pt in s[1:]:
-                    cr.line_to(pt[0] * width, pt[1] * height)
-                cr.stroke()
+        def render_pad():
+            if HAS_PIL:
+                img = Image.new("RGBA", (PAD_W, PAD_H), (255, 255, 248, 255))
+                draw = ImageDraw.Draw(img)
+                draw.rectangle([0, 0, PAD_W - 1, PAD_H - 1], outline=(180, 192, 210, 255), width=2)
+                # Subtle baseline guide
+                gy = int(PAD_H * 0.76)
+                draw.line([(20, gy), (PAD_W - 20, gy)], fill=(215, 222, 232, 255), width=1)
+                if not strokes and not cur_stroke:
+                    fnt = _load_pil_font(13)
+                    draw.text((22, gy - 22), "Sign here with mouse or stylus…", fill=(160, 170, 185, 255), font=fnt)
+                for s in strokes + ([cur_stroke] if len(cur_stroke) >= 2 else []):
+                    if len(s) < 2:
+                        continue
+                    pts = [(pt[0] * PAD_W, pt[1] * PAD_H) for pt in s]
+                    draw.line(pts, fill=(18, 38, 118, 255), width=3, joint="curve")
+                gbytes = GLib.Bytes.new(img.tobytes())
+                tex = Gdk.MemoryTexture.new(PAD_W, PAD_H, Gdk.MemoryFormat.R8G8B8A8, gbytes, PAD_W * 4)
+                pad.set_paintable(tex)
 
-        pad.set_draw_func(draw_pad)
+        render_pad()
 
         drag = Gtk.GestureDrag()
         drag.set_button(1)
         start_xy = [0.0, 0.0]
 
         def on_b(_g, sx, sy):
-            w = max(1, pad.get_width())
-            h = max(1, pad.get_height())
+            w = max(1, pad.get_width() or PAD_W)
+            h = max(1, pad.get_height() or PAD_H)
             start_xy[0], start_xy[1] = sx, sy
             cur_stroke.clear()
             cur_stroke.append([max(0.0, min(1.0, sx / w)), max(0.0, min(1.0, sy / h))])
-            pad.queue_draw()
+            render_pad()
 
         def on_u(_g, ox, oy):
-            w = max(1, pad.get_width())
-            h = max(1, pad.get_height())
+            w = max(1, pad.get_width() or PAD_W)
+            h = max(1, pad.get_height() or PAD_H)
             x = max(0.0, min(1.0, (start_xy[0] + ox) / w))
             y = max(0.0, min(1.0, (start_xy[1] + oy) / h))
             cur_stroke.append([x, y])
-            pad.queue_draw()
+            render_pad()
 
         def on_e(_g, _ox, _oy):
             if len(cur_stroke) >= 2:
                 strokes.append(list(cur_stroke))
             cur_stroke.clear()
-            pad.queue_draw()
+            render_pad()
 
         drag.connect("drag-begin", on_b)
         drag.connect("drag-update", on_u)
@@ -3106,7 +3157,7 @@ class FolioReaderWindow(Gtk.ApplicationWindow):
         brow.append(b_sign)
         box.append(brow)
 
-        b_clr.connect("clicked", lambda _b: (strokes.clear(), cur_stroke.clear(), pad.queue_draw()))
+        b_clr.connect("clicked", lambda _b: (strokes.clear(), cur_stroke.clear(), render_pad()))
         b_c.connect("clicked", lambda _b: dlg.close())
 
         def do_sign(_b):
