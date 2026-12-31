@@ -3,6 +3,7 @@
 #include "folio/folio.hpp"
 #include "folio/markdown.hpp"
 #include "folio/render.hpp"
+#include "uECC.h"
 
 #include <cassert>
 #include <cmath>
@@ -736,6 +737,186 @@ void test_rc2_i18n_and_schema_rules() {
     }
 }
 
+void test_full_spec_alignment_tiers() {
+    // Tier 1.1: Strict LF-only .fpg rejects CRLF
+    {
+        auto crlf = FpgPage::parse("#folio-page 1.0\r\n#artifact bg\r\n");
+        check(!crlf.ok() && crlf.error().code == "FPG_CRLF", "FpgPage::parse rejects CRLF (FPG_CRLF)");
+    }
+
+    // Tier 1.2: cmyk_fill forbidden in srgb documents
+    {
+        auto doc = Document::create_demo();
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "bg", "", {}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::CmykFill, 0, "", "", {0.1, 0.2, 0.3, 0.0, 1.0}, {}});
+        auto bytes = doc.save_bytes();
+        auto rep = Document::validate_bytes(bytes.value().data(), bytes.value().size());
+        bool has_cmyk_err = false;
+        for (const auto& iss : rep.issues) if (iss.code == "FPG_CMYK_CS") has_cmyk_err = true;
+        check(!rep.valid() && has_cmyk_err, "cmyk_fill in srgb document triggers FPG_CMYK_CS");
+    }
+
+    // Tier 1.3: Drawn #node missing from index.json triggers INDEX_MISSING
+    {
+        auto doc = Document::create_demo();
+        doc.index.nodes.erase("n1");
+        auto bytes = doc.save_bytes();
+        auto rep = Document::validate_bytes(bytes.value().data(), bytes.value().size());
+        bool has_idx_err = false;
+        for (const auto& iss : rep.issues) if (iss.code == "INDEX_MISSING") has_idx_err = true;
+        check(!rep.valid() && has_idx_err, "Drawn #node missing from index.json triggers INDEX_MISSING");
+    }
+
+    // Tier 1.4: manifest.pages[].trim round-trips
+    {
+        auto doc = Document::create_demo();
+        doc.manifest.pages[0].trim = std::array<double, 4>{3.0, 3.0, 204.0, 291.0};
+        auto bytes = doc.save_bytes();
+        auto loaded = Document::load_bytes(bytes.value().data(), bytes.value().size());
+        check(loaded.ok() && loaded.value().manifest.pages[0].trim.has_value() &&
+                  std::fabs((*loaded.value().manifest.pages[0].trim)[2] - 204.0) < 1e-6,
+              "manifest.pages[].trim round-trips accurately");
+    }
+
+    // Tier 2.1: Full UAX #15 Unicode NFC (Vietnamese + Hangul Jamo)
+    {
+        std::string vn_nfd = "e\xCC\x82\xCC\xA3";
+        std::string vn_nfc = "\xE1\xBB\x87";
+        check(normalize_whitespace(vn_nfd) == normalize_whitespace(vn_nfc),
+              "Full UAX #15 NFC composes multi-diacritic Vietnamese (e + ^ + . -> ệ)");
+        std::string ko_nfd = "\xE1\x84\x92\xE1\x85\xA1\xE1\x86\xAB";
+        std::string ko_nfc = "\xED\x95\x9C";
+        check(normalize_whitespace(ko_nfd) == normalize_whitespace(ko_nfc),
+              "Full UAX #15 NFC composes Hangul Jamo (ㅎ+ㅏ+ㄴ -> 한)");
+    }
+
+    // Tier 2.2: Arbitrary triangle polygon clip
+    {
+        auto doc = Document::create_demo();
+        doc.pages[0].ops.clear();
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::Artifact, 0, "bg", "", {}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::MoveTo, 0, "", "", {10, 10}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::LineTo, 0, "", "", {50, 10}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::LineTo, 0, "", "", {10, 50}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::ClosePath, 0, "", "", {}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::Clip, 0, "", "", {}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::Fill, 0, "", "", {1, 0, 0, 1}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::BeginPath, 0, "", "", {}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::Rect, 0, "", "", {10, 10, 40, 40}, {}});
+        doc.pages[0].ops.push_back(FpgOp{FpgOpKind::DoFill, 0, "", "", {}, {}});
+        auto img = render_page(doc, 0, 72.0);
+        check(img.ok(), "render_page succeeds with arbitrary triangle polygon clip");
+        if (img.ok()) {
+            double ppm = 72.0 / 25.4;
+            int ix = int(15 * ppm), iy = int(15 * ppm);
+            int ox = int(45 * ppm), oy = int(45 * ppm);
+            size_t i_off = (size_t(iy) * size_t(img.value().width) + size_t(ix)) * 4;
+            size_t o_off = (size_t(oy) * size_t(img.value().width) + size_t(ox)) * 4;
+            check(img.value().rgba[i_off] > 200 && img.value().rgba[i_off + 1] < 50,
+                  "Inside triangle clip is painted red");
+            check(img.value().rgba[o_off] == 255 && img.value().rgba[o_off + 1] == 255 && img.value().rgba[o_off + 2] == 255,
+                  "Outside triangle clip (inside bbox) remains white");
+        }
+    }
+
+    // Tier 2.3: forms.json RFC 9485 I-Regexp pattern validation
+    {
+        FormSchema fs;
+        FormField f;
+        f.id = "abn";
+        f.type = "text";
+        f.page = 1;
+        f.bbox = {10, 10, 40, 8};
+        f.pattern = "[0-9]{2} [0-9]{3} [0-9]{3} [0-9]{3}";
+        fs.fields.push_back(f);
+        auto ok_rep = validate_form_values(fs, {{"abn", "12 345 678 901"}});
+        check(ok_rep.valid(), "I-Regexp pattern accepts matching ABN");
+        auto bad_rep = validate_form_values(fs, {{"abn", "12-345-678-901"}});
+        check(!bad_rep.valid(), "I-Regexp pattern rejects non-matching value");
+    }
+
+    // Tier 3: Offline webauthn-es256 Passkey verification via micro-ecc (NIST P-256)
+    {
+        auto doc = Document::create_demo();
+        auto raw_bytes = doc.save_bytes();
+        auto zres = ZipArchive::read_bytes(raw_bytes.value().data(), raw_bytes.value().size());
+        const auto* integ = zres.value().get_entry("integrity.json");
+        auto integ_hash = Sha256::hash(integ->data.data(), integ->data.size());
+
+        uint8_t pub64[64]{}, priv32[32]{};
+        check(uECC_make_key(pub64, priv32, uECC_secp256r1()) == 1, "micro-ecc generates P-256 keypair");
+
+        static constexpr uint8_t kP256SpkiPrefix[26] = {
+            0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01,
+            0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00
+        };
+        std::vector<uint8_t> spki(kP256SpkiPrefix, kP256SpkiPrefix + 26);
+        spki.push_back(0x04);
+        spki.insert(spki.end(), pub64, pub64 + 64);
+
+        std::vector<uint8_t> auth_data(37, 0);
+        auth_data[32] = 0x05;  // UP + UV
+        std::string chal_std = base64_encode(integ_hash.data(), 32);
+        std::string chal_url;
+        for (char c : chal_std) {
+            if (c == '+') chal_url.push_back('-');
+            else if (c == '/') chal_url.push_back('_');
+            else if (c != '=') chal_url.push_back(c);
+        }
+        std::string cd_json = "{\"challenge\":\"" + chal_url + "\",\"origin\":\"https://folio.example\",\"type\":\"webauthn.get\"}";
+        auto cd_hash = Sha256::hash(reinterpret_cast<const uint8_t*>(cd_json.data()), cd_json.size());
+        Sha256 mh;
+        mh.update(auth_data.data(), auth_data.size());
+        mh.update(cd_hash.data(), cd_hash.size());
+        auto digest = mh.finalize();
+
+        uint8_t raw_sig64[64]{};
+        check(uECC_sign(priv32, digest.data(), 32, raw_sig64, uECC_secp256r1()) == 1, "micro-ecc signs WebAuthn digest");
+
+        auto der_int = [](const uint8_t* p) {
+            size_t i = 0;
+            while (i < 31 && p[i] == 0) ++i;
+            std::vector<uint8_t> v;
+            v.push_back(0x02);
+            bool pad = (p[i] & 0x80u) != 0;
+            v.push_back(static_cast<uint8_t>((32 - i) + (pad ? 1 : 0)));
+            if (pad) v.push_back(0x00);
+            v.insert(v.end(), p + i, p + 32);
+            return v;
+        };
+        auto r_der = der_int(raw_sig64);
+        auto s_der = der_int(raw_sig64 + 32);
+        std::vector<uint8_t> der_sig;
+        der_sig.push_back(0x30);
+        der_sig.push_back(static_cast<uint8_t>(r_der.size() + s_der.size()));
+        der_sig.insert(der_sig.end(), r_der.begin(), r_der.end());
+        der_sig.insert(der_sig.end(), s_der.begin(), s_der.end());
+
+        SignatureRecord rec;
+        rec.alg = "webauthn-es256";
+        rec.created = "2026-12-31T10:00:00Z";
+        rec.integrity_sha256 = Sha256::hex(integ->data);
+        rec.public_key_b64 = base64_encode(spki.data(), spki.size());
+        rec.signature_b64 = base64_encode(der_sig.data(), der_sig.size());
+        rec.signer = "Passkey User <passkey@example.com>";
+        rec.authenticator_data_b64 = base64_encode(auth_data.data(), auth_data.size());
+        rec.client_data_json_b64 = base64_encode(reinterpret_cast<const uint8_t*>(cd_json.data()), cd_json.size());
+
+        std::string werr;
+        check(verify_webauthn_es256(rec, integ->data, &werr), "verify_webauthn_es256 accepts valid Passkey signature");
+
+        doc.signatures["signatures/passkey.sig.json"] = rec.to_canonical_json();
+        auto signed_bytes = doc.save_bytes();
+        auto vrep = Document::validate_bytes(signed_bytes.value().data(), signed_bytes.value().size());
+        check(vrep.valid(), "Document::validate_bytes verifies webauthn-es256 signature end-to-end");
+
+        auth_data[32] = 0x00;
+        rec.authenticator_data_b64 = base64_encode(auth_data.data(), auth_data.size());
+        check(!verify_webauthn_es256(rec, integ->data, &werr), "verify_webauthn_es256 rejects unset UP flag");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -755,6 +936,7 @@ int main() {
     test_markdown_wrap_and_code_bounds();
     test_bound_visual_signatures();
     test_rc2_i18n_and_schema_rules();
+    test_full_spec_alignment_tiers();
 
     std::cout << "All " << g_passed << " Folio v1.0 conformance checks PASSED!\n";
     return 0;

@@ -4,6 +4,7 @@
 #include "folio/types.hpp"
 
 #include <array>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,6 +72,7 @@ struct FpgPage {
 
 struct FpgAuditResult {
     std::map<std::string, std::string> node_texts;  // node_id -> concatenated visible UTF-8 text
+    std::set<std::string> drawn_nodes;              // node_ids with at least one drawing op
     std::vector<ValidationIssue> issues;
 };
 

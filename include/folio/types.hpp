@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -71,6 +72,7 @@ struct PageDescriptor {
     double height = 297.0;  // mm
     double bleed = 0.0;     // mm
     std::optional<double> scale;  // optional engineering scale ratio (e.g. 100 for 1:100)
+    std::optional<std::array<double, 4>> trim;  // optional [x, y, width, height] in mm
 };
 
 struct Manifest {

@@ -18,3 +18,7 @@ Third-Party Components:
 2. stb single-header libraries (`third_party/stb/`)
    Copyright (c) 2017 Sean Barrett and contributors
    Dual-licensed under MIT or Public Domain / Unlicense.
+
+3. micro-ecc (`third_party/micro-ecc/`)
+   Copyright (c) 2014 Kenneth MacKay
+   Licensed under the 2-clause BSD License (see `third_party/micro-ecc/LICENSE.txt`).

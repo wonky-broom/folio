@@ -1,15 +1,15 @@
 CC       := gcc
 CXX      := g++
 AR       := ar
-CFLAGS   := -std=c11 -O2 -Wall -Wextra -Ithird_party/monocypher
-CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Wpedantic -MMD -MP -Iinclude -Ithird_party/monocypher -Ithird_party/stb
+CFLAGS   := -std=c11 -O2 -Wall -Wextra -Ithird_party/monocypher -Ithird_party/micro-ecc -DuECC_PLATFORM=uECC_arch_other -DuECC_OPTIMIZATION_LEVEL=2 -DuECC_SUPPORTS_secp256r1=1 -DuECC_SUPPORTS_secp160r1=0 -DuECC_SUPPORTS_secp192r1=0 -DuECC_SUPPORTS_secp224r1=0 -DuECC_SUPPORTS_secp256k1=0
+CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Wpedantic -MMD -MP -Iinclude -Ithird_party/monocypher -Ithird_party/micro-ecc -Ithird_party/stb
 
 BUILD_DIR := build
 LIB_SRCS  := src/sha256.cpp src/json.cpp src/zip.cpp src/fpg.cpp src/crypto.cpp src/forms.cpp src/ttf_subset.cpp src/math.cpp src/folio.cpp src/folio_c.cpp src/markdown.cpp src/odt.cpp src/render.cpp src/pdf_export.cpp
-C_SRCS    := third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
+C_SRCS    := third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c third_party/micro-ecc/uECC.c
 LIB_OBJS  := $(patsubst src/%.cpp,$(BUILD_DIR)/%.o,$(LIB_SRCS))
 DEPS      := $(LIB_OBJS:.o=.d)
-MONO_OBJS := $(BUILD_DIR)/monocypher.o $(BUILD_DIR)/monocypher-ed25519.o
+MONO_OBJS := $(BUILD_DIR)/monocypher.o $(BUILD_DIR)/monocypher-ed25519.o $(BUILD_DIR)/uECC.o
 
 LIB       := $(BUILD_DIR)/libfolio.a
 CLI       := $(BUILD_DIR)/folio
@@ -26,6 +26,9 @@ $(BUILD_DIR)/monocypher.o: third_party/monocypher/monocypher.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/monocypher-ed25519.o: third_party/monocypher/monocypher-ed25519.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/uECC.o: third_party/micro-ecc/uECC.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/%.o: src/%.cpp | $(BUILD_DIR)

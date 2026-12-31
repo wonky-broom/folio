@@ -26,6 +26,282 @@ bool is_valid_iso_date(std::string_view s) {
     return m >= 1 && m <= 12 && d >= 1 && d <= 31;
 }
 
+// Linear-time Thompson NFA matcher for RFC 9485 I-Regexp (guaranteed O(N*M), zero ReDoS)
+struct IRegexp {
+    struct CharClass {
+        bool negated = false;
+        bool dot = false;
+        std::vector<std::pair<unsigned char, unsigned char>> ranges;
+        bool matches(unsigned char c) const {
+            if (dot) return c != '\n' && c != '\r';
+            bool hit = false;
+            for (const auto& [lo, hi] : ranges) {
+                if (c >= lo && c <= hi) { hit = true; break; }
+            }
+            return negated ? !hit : hit;
+        }
+    };
+    struct State {
+        enum Kind { Match, Split, Class } kind = Match;
+        CharClass cls;
+        int out = -1;
+        int out1 = -1;
+    };
+
+    std::vector<State> states;
+    int start = -1;
+    bool valid = false;
+
+    struct Parser {
+        std::string_view pat;
+        size_t pos = 0;
+        std::vector<State>& st;
+        bool ok = true;
+
+        int add_state(State s) {
+            if (st.size() > 2048) { ok = false; return 0; }
+            st.push_back(std::move(s));
+            return int(st.size() - 1);
+        }
+
+        struct IdxFrag {
+            int start = -1;
+            std::vector<std::pair<int, int>> outs;
+        };
+
+        void patch(const std::vector<std::pair<int, int>>& outs, int target) {
+            for (auto [idx, which] : outs) {
+                if (which == 0) st[size_t(idx)].out = target;
+                else st[size_t(idx)].out1 = target;
+            }
+        }
+
+        IdxFrag parse_alt(int depth) {
+            if (depth > 32 || !ok) { ok = false; return {}; }
+            IdxFrag lhs = parse_cat(depth + 1);
+            while (ok && pos < pat.size() && pat[pos] == '|') {
+                ++pos;
+                IdxFrag rhs = parse_cat(depth + 1);
+                State sp; sp.kind = State::Split; sp.out = lhs.start; sp.out1 = rhs.start;
+                int si = add_state(sp);
+                IdxFrag f; f.start = si;
+                f.outs = std::move(lhs.outs);
+                f.outs.insert(f.outs.end(), rhs.outs.begin(), rhs.outs.end());
+                lhs = std::move(f);
+            }
+            return lhs;
+        }
+
+        IdxFrag parse_cat(int depth) {
+            if (depth > 32 || !ok) { ok = false; return {}; }
+            bool has = false;
+            IdxFrag acc;
+            while (ok && pos < pat.size() && pat[pos] != '|' && pat[pos] != ')') {
+                IdxFrag next = parse_quant(depth + 1);
+                if (!ok) return {};
+                if (!has) { acc = std::move(next); has = true; }
+                else { patch(acc.outs, next.start); acc.outs = std::move(next.outs); }
+            }
+            if (!has) {
+                State sp; sp.kind = State::Split;
+                int si = add_state(sp);
+                return {si, {{si, 0}}};
+            }
+            return acc;
+        }
+
+        IdxFrag clone_frag_atom(size_t atom_start, int depth) {
+            size_t saved = pos;
+            pos = atom_start;
+            IdxFrag f = parse_atom(depth + 1);
+            pos = saved;
+            return f;
+        }
+
+        IdxFrag parse_quant(int depth) {
+            size_t atom_start = pos;
+            IdxFrag f = parse_atom(depth + 1);
+            if (!ok || pos >= pat.size()) return f;
+            char q = pat[pos];
+            if (q == '*') {
+                ++pos;
+                State sp; sp.kind = State::Split; sp.out = f.start;
+                int si = add_state(sp);
+                patch(f.outs, si);
+                return {si, {{si, 1}}};
+            } else if (q == '+') {
+                ++pos;
+                State sp; sp.kind = State::Split; sp.out = f.start;
+                int si = add_state(sp);
+                patch(f.outs, si);
+                return {f.start, {{si, 1}}};
+            } else if (q == '?') {
+                ++pos;
+                State sp; sp.kind = State::Split; sp.out = f.start;
+                int si = add_state(sp);
+                f.outs.push_back({si, 1});
+                return {si, std::move(f.outs)};
+            } else if (q == '{') {
+                size_t close = pat.find('}', pos + 1);
+                if (close == std::string_view::npos) { ok = false; return {}; }
+                std::string_view inner = pat.substr(pos + 1, close - pos - 1);
+                pos = close + 1;
+                size_t comma = inner.find(',');
+                int mn = 0, mx = -1;
+                auto parse_int = [](std::string_view s, int& v) {
+                    if (s.empty()) return false;
+                    v = 0;
+                    for (char c : s) {
+                        if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+                        v = v * 10 + (c - '0');
+                        if (v > 64) return false;
+                    }
+                    return true;
+                };
+                if (comma == std::string_view::npos) {
+                    if (!parse_int(inner, mn)) { ok = false; return {}; }
+                    mx = mn;
+                } else {
+                    if (!parse_int(inner.substr(0, comma), mn)) { ok = false; return {}; }
+                    auto rest = inner.substr(comma + 1);
+                    if (!rest.empty()) {
+                        if (!parse_int(rest, mx) || mx < mn) { ok = false; return {}; }
+                    }
+                }
+                IdxFrag res; bool has = false;
+                auto append = [&](IdxFrag part) {
+                    if (!has) { res = std::move(part); has = true; }
+                    else { patch(res.outs, part.start); res.outs = std::move(part.outs); }
+                };
+                for (int i = 0; i < mn; ++i) {
+                    append(i == 0 ? std::move(f) : clone_frag_atom(atom_start, depth));
+                }
+                if (mx < 0) {
+                    IdxFrag rep = (mn == 0) ? std::move(f) : clone_frag_atom(atom_start, depth);
+                    State sp; sp.kind = State::Split; sp.out = rep.start;
+                    int si = add_state(sp);
+                    patch(rep.outs, si);
+                    append({si, {{si, 1}}});
+                } else {
+                    for (int i = mn; i < mx; ++i) {
+                        IdxFrag opt = (i == 0) ? std::move(f) : clone_frag_atom(atom_start, depth);
+                        State sp; sp.kind = State::Split; sp.out = opt.start;
+                        int si = add_state(sp);
+                        opt.outs.push_back({si, 1});
+                        append({si, std::move(opt.outs)});
+                    }
+                }
+                if (!has) {
+                    State sp; sp.kind = State::Split;
+                    int si = add_state(sp);
+                    return {si, {{si, 0}}};
+                }
+                return res;
+            }
+            return f;
+        }
+
+        void add_escape_class(char e, CharClass& cls) {
+            if (e == 'd') cls.ranges.push_back({'0', '9'});
+            else if (e == 's') { cls.ranges.push_back({' ', ' '}); cls.ranges.push_back({'\t', '\t'}); }
+            else if (e == 'w') {
+                cls.ranges.push_back({'a', 'z'}); cls.ranges.push_back({'A', 'Z'});
+                cls.ranges.push_back({'0', '9'}); cls.ranges.push_back({'_', '_'});
+            } else {
+                unsigned char uc = static_cast<unsigned char>(e);
+                cls.ranges.push_back({uc, uc});
+            }
+        }
+
+        IdxFrag parse_atom(int depth) {
+            if (!ok || pos >= pat.size()) { ok = false; return {}; }
+            char c = pat[pos++];
+            if (c == '(') {
+                IdxFrag inner = parse_alt(depth + 1);
+                if (!ok || pos >= pat.size() || pat[pos] != ')') { ok = false; return {}; }
+                ++pos;
+                return inner;
+            }
+            State s; s.kind = State::Class;
+            if (c == '.') {
+                s.cls.dot = true;
+            } else if (c == '\\') {
+                if (pos >= pat.size()) { ok = false; return {}; }
+                add_escape_class(pat[pos++], s.cls);
+            } else if (c == '[') {
+                if (pos < pat.size() && pat[pos] == '^') { s.cls.negated = true; ++pos; }
+                bool closed = false;
+                while (pos < pat.size()) {
+                    if (pat[pos] == ']') { ++pos; closed = true; break; }
+                    unsigned char lo = 0;
+                    if (pat[pos] == '\\' && pos + 1 < pat.size()) {
+                        char e = pat[pos + 1]; pos += 2;
+                        if (e == 'd' || e == 's' || e == 'w') { add_escape_class(e, s.cls); continue; }
+                        lo = static_cast<unsigned char>(e);
+                    } else {
+                        lo = static_cast<unsigned char>(pat[pos++]);
+                    }
+                    if (pos + 1 < pat.size() && pat[pos] == '-' && pat[pos + 1] != ']') {
+                        ++pos;
+                        unsigned char hi = static_cast<unsigned char>(pat[pos++]);
+                        if (hi < lo) { ok = false; return {}; }
+                        s.cls.ranges.push_back({lo, hi});
+                    } else {
+                        s.cls.ranges.push_back({lo, lo});
+                    }
+                }
+                if (!closed) { ok = false; return {}; }
+            } else {
+                unsigned char uc = static_cast<unsigned char>(c);
+                s.cls.ranges.push_back({uc, uc});
+            }
+            int si = add_state(std::move(s));
+            return {si, {{si, 0}}};
+        }
+    };
+
+    explicit IRegexp(std::string_view pat) {
+        if (!pat.empty() && pat.front() == '^') pat.remove_prefix(1);
+        if (!pat.empty() && pat.back() == '$') pat.remove_suffix(1);
+        Parser p{pat, 0, states, true};
+        auto f = p.parse_alt(0);
+        if (!p.ok || p.pos != pat.size()) { valid = false; return; }
+        State m; m.kind = State::Match;
+        int mi = p.add_state(m);
+        p.patch(f.outs, mi);
+        start = f.start;
+        valid = p.ok && start >= 0;
+    }
+
+    bool full_match(std::string_view s) const {
+        if (!valid) return false;
+        std::vector<int> cur, next;
+        std::vector<int> seen(states.size(), 0);
+        int gen = 1;
+        auto add_st = [&](auto&& self, int idx, std::vector<int>& lst) -> void {
+            if (idx < 0 || size_t(idx) >= states.size() || seen[size_t(idx)] == gen) return;
+            seen[size_t(idx)] = gen;
+            const auto& st = states[size_t(idx)];
+            if (st.kind == State::Split) { self(self, st.out, lst); self(self, st.out1, lst); }
+            else lst.push_back(idx);
+        };
+        add_st(add_st, start, cur);
+        for (unsigned char c : s) {
+            next.clear(); ++gen;
+            for (int idx : cur) {
+                const auto& st = states[size_t(idx)];
+                if (st.kind == State::Class && st.cls.matches(c)) add_st(add_st, st.out, next);
+            }
+            cur.swap(next);
+            if (cur.empty()) return false;
+        }
+        for (int idx : cur) {
+            if (states[size_t(idx)].kind == State::Match) return true;
+        }
+        return false;
+    }
+};
+
 class FormulaParser {
 public:
     FormulaParser(std::string_view src, const std::map<std::string, double>& vals)
@@ -272,6 +548,7 @@ Result<FormSchema> FormSchema::from_json(const JsonValue& j) {
         if (const auto* mn = fj.get("min"); mn && mn->is_number()) f.min_val = mn->as_number();
         if (const auto* mx = fj.get("max"); mx && mx->is_number()) f.max_val = mx->as_number();
         if (const auto* ml = fj.get("max_length"); ml && ml->is_number()) f.max_length = ml->as_int();
+        if (const auto* pt = fj.get("pattern"); pt && pt->is_string()) f.pattern = pt->as_string();
         if (const auto* fm = fj.get("formula"); fm && fm->is_string()) f.formula = fm->as_string();
         if (const auto* opts = fj.get("options"); opts && opts->is_array()) {
             for (const auto& o : opts->as_array()) {
@@ -299,6 +576,7 @@ JsonValue FormSchema::to_json() const {
         if (f.min_val) fo["min"] = *f.min_val;
         if (f.max_val) fo["max"] = *f.max_val;
         if (f.max_length) fo["max_length"] = *f.max_length;
+        if (f.pattern) fo["pattern"] = *f.pattern;
         if (f.formula) fo["formula"] = *f.formula;
         if (!f.options.empty()) {
             JsonValue::Array oa;
@@ -335,6 +613,14 @@ ValidationReport validate_form_values(const FormSchema& schema,
 
         if (f.max_length && int(val.size()) > *f.max_length) {
             rep.add_error("FORM_MAXLEN", "Field exceeds max_length: " + f.id);
+        }
+        if (f.pattern && !f.pattern->empty()) {
+            IRegexp re(*f.pattern);
+            if (!re.valid) {
+                rep.add_error("FORM_PATTERN_INVALID", "Invalid I-Regexp pattern on field: " + f.id);
+            } else if (!re.full_match(val)) {
+                rep.add_error("FORM_PATTERN", "Field value does not match pattern: " + f.id);
+            }
         }
         if (f.type == "number") {
             char* end = nullptr;

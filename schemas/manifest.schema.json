@@ -21,6 +21,7 @@
     "status": { "type": "string", "enum": ["draft", "review", "approved", "superseded"] },
     "revision": { "type": "string" },
     "supersedes": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "font_embedding": { "type": "string", "enum": ["subset", "editable", "full"] },
     "attachments": {
       "type": "array",
       "items": { "type": "string", "pattern": "^attachments/[a-zA-Z0-9._-]+\\.folio$" }

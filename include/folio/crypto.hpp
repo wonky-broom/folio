@@ -89,6 +89,10 @@ struct SignatureRecord {
     std::vector<std::vector<std::array<double, 2>>> ink;  // Normalized [0.0..1.0] polylines inside bbox
     std::vector<std::string> witness_of;                  // Hex SHA-256 digests of attested signatures/*.sig.json
     std::optional<std::string> appearance_sig_b64;        // Signs appearance_canonical_json()
+    // Optional W3C WebAuthn / Passkey fields (alg == "webauthn-es256")
+    std::optional<std::string> authenticator_data_b64;
+    std::optional<std::string> client_data_json_b64;
+    std::optional<std::string> credential_id_b64;
 
     static constexpr size_t kMaxInkStrokes = 64;
     static constexpr size_t kMaxInkPoints = 4096;
@@ -97,6 +101,11 @@ struct SignatureRecord {
     std::string appearance_canonical_json() const;
     std::string to_canonical_json() const;
 };
+
+// Offline W3C WebAuthn / Passkey ECDSA P-256 verification (Spec Section 11.2, via micro-ecc)
+bool verify_webauthn_es256(const SignatureRecord& rec,
+                           const std::vector<uint8_t>& integrity_bytes,
+                           std::string* err_out = nullptr);
 
 // Optional Confidentiality Wrapper (.folio.enc — Spec Section 11.3)
 // Argon2id KDF + XChaCha20-Poly1305 AEAD via audited Monocypher 4.0.2.

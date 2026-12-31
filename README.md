@@ -52,13 +52,13 @@ Outputs:
   - Strict RFC 8259 JSON parser (max depth 64) + RFC 8785 JCS canonicalizer
   - Pure RFC 1951 DEFLATE/INFLATE + strict ISO/IEC 21320-1 ZIP (bomb/traversal/symlink guards)
   - `.fpg` v1.0 parser, serializer, `#layer` support, and Unicode NFC parity / visibility auditor
-  - Pluggable `Signer`/`Verifier` with vendored Cure53-audited **Monocypher 4.0.2** (RFC 8032 Ed25519 + Argon2id/XChaCha20-Poly1305 `.folio.enc`)
+  - Pluggable `Signer`/`Verifier` with vendored Cure53-audited **Monocypher 4.0.2** (RFC 8032 Ed25519 + Argon2id/XChaCha20-Poly1305 `.folio.enc`) and **micro-ecc** (offline W3C WebAuthn / Passkey `webauthn-es256` P-256 verification)
   - Composite-safe TrueType font subsetter (`glyf`/`loca`)
   - Pure C++20 LaTeX math typesetter (`\frac`, `\sqrt`, `\int`, `\oint`, `\sum`, `\prod`, scripts, Greek/math symbols)
   - Declarative `forms.json` + pure non-Turing-complete formula evaluator
   - 2D software rasterizer (em-height scaling, `#layer` visibility filtering, PNG & PWG 5102.4 `RaS2` export, `.cmyk` decoding)
 - `build/folio` — Reference CLI tool
-- `build/test_folio` — Full v1.0 conformance & security test suite (**114 checks**)
+- `build/test_folio` — Full v1.0 conformance & security test suite (**130 checks**)
 
 ---
 
@@ -122,7 +122,7 @@ make wasm
 Folio separates its specification license from its reference-implementation license:
 
 - **Specification ([`SPEC.md`](./SPEC.md)):** Licensed under the **[Community Specification License 1.0](./SPEC-LICENSE.md)** (`CSL 1.0`), providing a royalty-free copyright and mutual patent license for all implementations.
-- **Reference Library, CLI, Tests & Web Viewer (`libfolio`, `folio`, `web/`):** Licensed under the **[Apache License, Version 2.0](./LICENSE)** (`Apache-2.0`). See [`NOTICE`](./NOTICE) for attribution and vendored third-party components (Monocypher 4.0.2 under 2-clause BSD / CC0 1.0; stb under MIT / Unlicense).
+- **Reference Library, CLI, Tests & Web Viewer (`libfolio`, `folio`, `web/`):** Licensed under the **[Apache License, Version 2.0](./LICENSE)** (`Apache-2.0`). See [`NOTICE`](./NOTICE) for attribution and vendored third-party components (Monocypher 4.0.2 under 2-clause BSD / CC0 1.0; micro-ecc under 2-clause BSD; stb under MIT / Unlicense).
 
 ---
 

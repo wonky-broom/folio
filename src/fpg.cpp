@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "folio/fpg.hpp"
+#include "unicode_nfc_table.hpp"
 #include "folio/json.hpp"
 
 #include <cmath>
@@ -78,53 +79,8 @@ Result<std::vector<std::string>> tokenize_fpg_line(std::string_view line) {
 
 }  // namespace
 
-namespace {
-
-// Compose common NFD Latin base + combining diacritic pairs into Unicode NFC
-// (e.g. 'e' + U+0301 -> U+00E9 'é') for cross-platform parity comparison.
-std::string compose_nfc_common(std::string_view s) {
-    struct Pair { char base; uint16_t comb; uint16_t nfc; };
-    static constexpr Pair kMap[] = {
-        {'A', 0x0300, 0x00C0}, {'A', 0x0301, 0x00C1}, {'A', 0x0302, 0x00C2}, {'A', 0x0303, 0x00C3}, {'A', 0x0308, 0x00C4},
-        {'C', 0x0327, 0x00C7}, {'E', 0x0300, 0x00C8}, {'E', 0x0301, 0x00C9}, {'E', 0x0302, 0x00CA}, {'E', 0x0308, 0x00CB},
-        {'I', 0x0300, 0x00CC}, {'I', 0x0301, 0x00CD}, {'I', 0x0302, 0x00CE}, {'I', 0x0308, 0x00CF}, {'N', 0x0303, 0x00D1},
-        {'O', 0x0300, 0x00D2}, {'O', 0x0301, 0x00D3}, {'O', 0x0302, 0x00D4}, {'O', 0x0303, 0x00D5}, {'O', 0x0308, 0x00D6},
-        {'U', 0x0300, 0x00D9}, {'U', 0x0301, 0x00DA}, {'U', 0x0302, 0x00DB}, {'U', 0x0308, 0x00DC},
-        {'a', 0x0300, 0x00E0}, {'a', 0x0301, 0x00E1}, {'a', 0x0302, 0x00E2}, {'a', 0x0303, 0x00E3}, {'a', 0x0308, 0x00E4},
-        {'c', 0x0327, 0x00E7}, {'e', 0x0300, 0x00E8}, {'e', 0x0301, 0x00E9}, {'e', 0x0302, 0x00EA}, {'e', 0x0308, 0x00EB},
-        {'i', 0x0300, 0x00EC}, {'i', 0x0301, 0x00ED}, {'i', 0x0302, 0x00EE}, {'i', 0x0308, 0x00EF}, {'n', 0x0303, 0x00F1},
-        {'o', 0x0300, 0x00F2}, {'o', 0x0301, 0x00F3}, {'o', 0x0302, 0x00F4}, {'o', 0x0303, 0x00F5}, {'o', 0x0308, 0x00F6},
-        {'u', 0x0300, 0x00F9}, {'u', 0x0301, 0x00FA}, {'u', 0x0302, 0x00FB}, {'u', 0x0308, 0x00FC}, {'y', 0x0308, 0x00FF}
-    };
-    std::string out;
-    out.reserve(s.size());
-    size_t i = 0;
-    while (i < s.size()) {
-        if (i + 2 < s.size() && static_cast<unsigned char>(s[i]) < 0x80 &&
-            (static_cast<unsigned char>(s[i + 1]) == 0xCC || static_cast<unsigned char>(s[i + 1]) == 0xCD)) {
-            uint16_t comb = uint16_t(((static_cast<unsigned char>(s[i + 1]) & 0x1F) << 6) |
-                                     (static_cast<unsigned char>(s[i + 2]) & 0x3F));
-            bool matched = false;
-            for (const auto& m : kMap) {
-                if (m.base == s[i] && m.comb == comb) {
-                    out.push_back(static_cast<char>(0xC0 | ((m.nfc >> 6) & 0x1F)));
-                    out.push_back(static_cast<char>(0x80 | (m.nfc & 0x3F)));
-                    i += 3;
-                    matched = true;
-                    break;
-                }
-            }
-            if (matched) continue;
-        }
-        out.push_back(s[i++]);
-    }
-    return out;
-}
-
-}  // namespace
-
 std::string normalize_whitespace(std::string_view s) {
-    std::string nfc = compose_nfc_common(s);
+    std::string nfc = unicode_nfc::to_nfc(s);
     std::string out;
     bool in_ws = false;
     for (unsigned char c : nfc) {
@@ -150,8 +106,11 @@ Result<FpgPage> FpgPage::parse(std::string_view src) {
     while (pos <= src.size()) {
         size_t nl = src.find('\n', pos);
         std::string_view line = (nl == std::string_view::npos) ? src.substr(pos) : src.substr(pos, nl - pos);
-        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
         ++line_no;
+        if (line.find('\r') != std::string_view::npos) {
+            return Result<FpgPage>::failure("FPG_CRLF",
+                "Line " + std::to_string(line_no) + ": CR (\\r) line endings are forbidden; use LF (\\n) only");
+        }
 
         if (!saw_header) {
             if (line != "#folio-page 1.0") {
@@ -518,7 +477,17 @@ FpgAuditResult audit_fpg_page(const FpgPage& page,
                 st.fill_a = op.nums[3];
                 break;
             case FpgOpKind::CmykFill:
+                if (manifest.color_space != "cmyk") {
+                    res.issues.push_back({ValidationIssue::Severity::Error, "FPG_CMYK_CS",
+                                          "cmyk_fill requires manifest.color_space == 'cmyk' at " + loc(op)});
+                }
                 st.fill_a = op.nums[4];
+                break;
+            case FpgOpKind::CmykStroke:
+                if (manifest.color_space != "cmyk") {
+                    res.issues.push_back({ValidationIssue::Severity::Error, "FPG_CMYK_CS",
+                                          "cmyk_stroke requires manifest.color_space == 'cmyk' at " + loc(op)});
+                }
                 break;
             case FpgOpKind::Font:
                 st.font_id = op.str_arg;
@@ -535,6 +504,8 @@ FpgAuditResult audit_fpg_page(const FpgPage& page,
                 if (active_node.empty() && !in_artifact) {
                     res.issues.push_back({ValidationIssue::Severity::Error, "FPG_UNBOUND",
                                           "Drawing operation outside #node or #artifact at " + loc(op)});
+                } else if (!active_node.empty()) {
+                    res.drawn_nodes.insert(active_node);
                 }
                 break;
             case FpgOpKind::Text:
@@ -544,6 +515,7 @@ FpgAuditResult audit_fpg_page(const FpgPage& page,
                                           "Text operation outside #node or #artifact at " + loc(op)});
                 }
                 if (!active_node.empty()) {
+                    res.drawn_nodes.insert(active_node);
                     double eff_alpha = st.alpha * st.fill_a;
                     double eff_font = st.font_size_mm * st.scale_y;
                     double x = op.nums[0], y = op.nums[1];

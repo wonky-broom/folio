@@ -4,6 +4,7 @@
 #include "folio/sha256.hpp"
 
 #include "monocypher-ed25519.h"
+#include "uECC.h"
 
 #include <cstdio>
 #include <cstring>
@@ -175,6 +176,15 @@ Result<SignatureRecord> SignatureRecord::parse_json(std::string_view json_text) 
             if (h.is_string() && !h.as_string().empty()) r.witness_of.push_back(h.as_string());
         }
     }
+    if (const auto* ad = j.value().get("authenticator_data"); ad && ad->is_string() && !ad->as_string().empty()) {
+        r.authenticator_data_b64 = ad->as_string();
+    }
+    if (const auto* cd = j.value().get("client_data_json"); cd && cd->is_string() && !cd->as_string().empty()) {
+        r.client_data_json_b64 = cd->as_string();
+    }
+    if (const auto* ci = j.value().get("credential_id"); ci && ci->is_string() && !ci->as_string().empty()) {
+        r.credential_id_b64 = ci->as_string();
+    }
     return Result<SignatureRecord>::success(std::move(r));
 }
 
@@ -209,6 +219,15 @@ std::string SignatureRecord::to_canonical_json() const {
     o["alg"] = alg;
     if (appearance_sig_b64 && !appearance_sig_b64->empty()) {
         o["appearance_sig"] = *appearance_sig_b64;
+    }
+    if (authenticator_data_b64 && !authenticator_data_b64->empty()) {
+        o["authenticator_data"] = *authenticator_data_b64;
+    }
+    if (client_data_json_b64 && !client_data_json_b64->empty()) {
+        o["client_data_json"] = *client_data_json_b64;
+    }
+    if (credential_id_b64 && !credential_id_b64->empty()) {
+        o["credential_id"] = *credential_id_b64;
     }
     if (!cert_chain_b64.empty()) {
         JsonValue::Array arr;
@@ -258,6 +277,122 @@ std::string SignatureRecord::to_canonical_json() const {
         o["witness_of"] = std::move(w_arr);
     }
     return JsonValue(std::move(o)).dump_canonical();
+}
+
+namespace {
+
+std::vector<uint8_t> base64url_decode(std::string_view in, bool* ok) {
+    std::string std_b64;
+    std_b64.reserve(in.size() + 4);
+    for (char c : in) {
+        if (c == '-') std_b64.push_back('+');
+        else if (c == '_') std_b64.push_back('/');
+        else std_b64.push_back(c);
+    }
+    while (std_b64.size() % 4 != 0) std_b64.push_back('=');
+    return base64_decode(std_b64, ok);
+}
+
+bool parse_der_ecdsa_sig_64(const std::vector<uint8_t>& der, uint8_t out64[64]) {
+    // Strict ASN.1 DER SEQUENCE { INTEGER r, INTEGER s }
+    if (der.size() < 8 || der[0] != 0x30) return false;
+    size_t pos = 1;
+    size_t seq_len = der[pos++];
+    if (seq_len & 0x80u) return false;
+    if (pos + seq_len != der.size()) return false;
+
+    auto read_int32 = [&](uint8_t dst[32]) -> bool {
+        if (pos + 2 > der.size() || der[pos++] != 0x02) return false;
+        size_t len = der[pos++];
+        if (len == 0 || pos + len > der.size()) return false;
+        const uint8_t* p = der.data() + pos;
+        pos += len;
+        if (len > 1 && p[0] == 0x00) { ++p; --len; }
+        if (len == 0 || len > 32) return false;
+        std::memset(dst, 0, 32);
+        std::memcpy(dst + (32 - len), p, len);
+        return true;
+    };
+    return read_int32(out64) && read_int32(out64 + 32) && pos == der.size();
+}
+
+}  // namespace
+
+bool verify_webauthn_es256(const SignatureRecord& rec,
+                           const std::vector<uint8_t>& integrity_bytes,
+                           std::string* err_out) {
+    auto fail = [&](const std::string& msg) {
+        if (err_out) *err_out = msg;
+        return false;
+    };
+    if (rec.alg != "webauthn-es256") return fail("Not webauthn-es256");
+    if (!rec.authenticator_data_b64 || !rec.client_data_json_b64) {
+        return fail("Missing authenticator_data or client_data_json");
+    }
+
+    // 1. Canonical 91-byte DER SPKI for NIST P-256 (0x04 || X || Y)
+    static constexpr uint8_t kP256SpkiPrefix[26] = {
+        0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01,
+        0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00
+    };
+    bool pk_ok = false, sig_ok = false, ad_ok = false, cd_ok = false;
+    auto spki = base64_decode(rec.public_key_b64, &pk_ok);
+    if (!pk_ok || spki.size() != 91 || std::memcmp(spki.data(), kP256SpkiPrefix, 26) != 0 || spki[26] != 0x04) {
+        return fail("public_key must be canonical 91-byte DER SPKI for NIST P-256");
+    }
+    const uint8_t* pub_xy64 = spki.data() + 27;
+
+    // 2. ASN.1 DER ECDSA signature -> 64-byte raw (r || s)
+    auto der_sig = base64_decode(rec.signature_b64, &sig_ok);
+    uint8_t raw_sig64[64]{};
+    if (!sig_ok || !parse_der_ecdsa_sig_64(der_sig, raw_sig64)) {
+        return fail("Malformed ASN.1 DER ECDSA signature");
+    }
+
+    // 3. WebAuthn authenticatorData (>= 37 bytes, UP flag 0x01 MUST be set)
+    auto auth_data = base64_decode(*rec.authenticator_data_b64, &ad_ok);
+    if (!ad_ok || auth_data.size() < 37 || (auth_data[32] & 0x01u) == 0) {
+        return fail("Invalid authenticator_data or UP flag unset");
+    }
+
+    // 4. WebAuthn clientDataJSON: type == "webauthn.get" & challenge matches expected 32B digest
+    auto cd_bytes = base64_decode(*rec.client_data_json_b64, &cd_ok);
+    if (!cd_ok || cd_bytes.empty()) return fail("Invalid client_data_json base64");
+    auto cd_json = JsonValue::parse(std::string_view(reinterpret_cast<const char*>(cd_bytes.data()), cd_bytes.size()));
+    if (!cd_json || !cd_json.value().is_object()) return fail("Malformed clientDataJSON");
+    const auto* cd_type = cd_json.value().get("type");
+    const auto* cd_chal = cd_json.value().get("challenge");
+    if (!cd_type || !cd_type->is_string() || cd_type->as_string() != "webauthn.get" ||
+        !cd_chal || !cd_chal->is_string()) {
+        return fail("clientDataJSON missing type='webauthn.get' or challenge");
+    }
+    bool chal_ok = false;
+    auto chal_bytes = base64url_decode(cd_chal->as_string(), &chal_ok);
+    if (!chal_ok || chal_bytes.size() != 32) return fail("Invalid WebAuthn challenge length");
+
+    bool has_ext = rec.field_id.has_value() || !rec.ink.empty() || !rec.witness_of.empty();
+    std::array<uint8_t, 32> expected_chal{};
+    if (has_ext) {
+        std::string app_jcs = rec.appearance_canonical_json();
+        expected_chal = Sha256::hash(reinterpret_cast<const uint8_t*>(app_jcs.data()), app_jcs.size());
+    } else {
+        expected_chal = Sha256::hash(integrity_bytes.data(), integrity_bytes.size());
+    }
+    if (std::memcmp(chal_bytes.data(), expected_chal.data(), 32) != 0) {
+        return fail("WebAuthn challenge does not match expected document/appearance digest");
+    }
+
+    // 5. Verify ECDSA P-256 over SHA-256(authenticator_data || SHA-256(client_data_json))
+    auto cd_hash = Sha256::hash(cd_bytes.data(), cd_bytes.size());
+    Sha256 h;
+    h.update(auth_data.data(), auth_data.size());
+    h.update(cd_hash.data(), cd_hash.size());
+    auto msg_digest = h.finalize();
+
+    if (uECC_verify(pub_xy64, msg_digest.data(), 32, raw_sig64, uECC_secp256r1()) != 1) {
+        return fail("ECDSA P-256 signature verification failed");
+    }
+    return true;
 }
 
 namespace {

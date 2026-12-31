@@ -18,6 +18,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <memory>
 
 namespace folio {
 
@@ -56,6 +57,8 @@ struct ColorRGBA {
 
 struct ClipRect {
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    std::shared_ptr<std::vector<uint8_t>> mask;  // optional 1B/px polygon clip mask
+    int mask_w = 0, mask_h = 0;
 };
 
 struct RenderState {
@@ -65,6 +68,7 @@ struct RenderState {
     double alpha = 1.0;
     double lw_mm = 0.35;
     std::string cap = "butt";
+    std::string join = "miter";
     std::vector<double> dash_mm;
     std::string font_id;
     double font_size_mm = 3.8;
@@ -75,6 +79,7 @@ struct RenderState {
 inline void blend_pixel(ImageBuffer& img, int x, int y, const ClipRect& clip,
                         double sr, double sg, double sb, double sa) {
     if (x < clip.x0 || x >= clip.x1 || y < clip.y0 || y >= clip.y1) return;
+    if (clip.mask && (*clip.mask)[size_t(y) * size_t(clip.mask_w) + size_t(x)] == 0) return;
     if (sa <= 0.0) return;
     sa = std::clamp(sa, 0.0, 1.0);
     size_t idx = (size_t(y) * size_t(img.width) + size_t(x)) * 4;
@@ -493,6 +498,9 @@ Result<ImageBuffer> render_page(const Document& doc,
             case FpgOpKind::LineCap:
                 st.cap = op.str_arg;
                 break;
+            case FpgOpKind::LineJoin:
+                st.join = op.str_arg;
+                break;
             case FpgOpKind::Dash:
                 st.dash_mm = op.nums;
                 break;
@@ -552,12 +560,59 @@ Result<ImageBuffer> render_page(const Document& doc,
                 double lw_px = st.lw_mm * sc;
                 std::vector<double> dash_px;
                 for (double d : st.dash_mm) dash_px.push_back(d * sc);
+                auto draw_join = [&](Vec2 p_prev, Vec2 p_cur, Vec2 p_next) {
+                    double half = std::max(0.5, lw_px * 0.5);
+                    double d1x = p_cur.x - p_prev.x, d1y = p_cur.y - p_prev.y;
+                    double d2x = p_next.x - p_cur.x, d2y = p_next.y - p_cur.y;
+                    double l1 = std::hypot(d1x, d1y), l2 = std::hypot(d2x, d2y);
+                    if (l1 < 1e-6 || l2 < 1e-6) return;
+                    double u1x = d1x / l1, u1y = d1y / l1;
+                    double u2x = d2x / l2, u2y = d2y / l2;
+                    double cross = u1x * u2y - u1y * u2x;
+                    if (std::fabs(cross) < 1e-5) return;
+                    if (st.join == "round") {
+                        Subpath circ; circ.closed = true;
+                        for (int k = 0; k < 12; ++k) {
+                            double ang = (2.0 * 3.14159265358979323846 * k) / 12.0;
+                            circ.pts.push_back({p_cur.x + std::cos(ang) * half, p_cur.y + std::sin(ang) * half});
+                        }
+                        fill_subpaths(img, {circ}, st.clip, st.stroke, st.alpha, false);
+                        return;
+                    }
+                    double sgn = (cross > 0.0) ? -1.0 : 1.0;
+                    Vec2 n1{sgn * (-u1y) * half, sgn * u1x * half};
+                    Vec2 n2{sgn * (-u2y) * half, sgn * u2x * half};
+                    Vec2 c1{p_cur.x + n1.x, p_cur.y + n1.y};
+                    Vec2 c2{p_cur.x + n2.x, p_cur.y + n2.y};
+                    Subpath poly; poly.closed = true;
+                    if (st.join == "miter") {
+                        double denom = u1x * u2y - u1y * u2x;
+                        double t = ((c2.x - c1.x) * u2y - (c2.y - c1.y) * u2x) / denom;
+                        Vec2 tip{c1.x + t * u1x, c1.y + t * u1y};
+                        double miter_len = std::hypot(tip.x - p_cur.x, tip.y - p_cur.y);
+                        if (miter_len <= 10.0 * lw_px * 0.5) {
+                            poly.pts = {p_cur, c1, tip, c2};
+                        } else {
+                            poly.pts = {p_cur, c1, c2};
+                        }
+                    } else {
+                        poly.pts = {p_cur, c1, c2};
+                    }
+                    fill_subpaths(img, {poly}, st.clip, st.stroke, st.alpha, false);
+                };
                 for (const auto& sp : path) {
                     for (size_t i = 1; i < sp.pts.size(); ++i) {
                         stroke_dashed_segment(img, sp.pts[i - 1], sp.pts[i], lw_px, st.cap, dash_px, st.clip, st.stroke, st.alpha);
+                        if (i + 1 < sp.pts.size() && dash_px.empty()) {
+                            draw_join(sp.pts[i - 1], sp.pts[i], sp.pts[i + 1]);
+                        }
                     }
                     if (sp.closed && sp.pts.size() >= 2) {
                         stroke_dashed_segment(img, sp.pts.back(), sp.pts.front(), lw_px, st.cap, dash_px, st.clip, st.stroke, st.alpha);
+                        if (sp.pts.size() >= 3 && dash_px.empty()) {
+                            draw_join(sp.pts[sp.pts.size() - 2], sp.pts.back(), sp.pts.front());
+                            draw_join(sp.pts.back(), sp.pts.front(), sp.pts[1]);
+                        }
                     }
                 }
                 path.clear();
@@ -566,6 +621,7 @@ Result<ImageBuffer> render_page(const Document& doc,
             case FpgOpKind::Clip: {
                 if (!path.empty()) {
                     double min_x = 1e9, min_y = 1e9, max_x = -1e9, max_y = -1e9;
+                    bool axis_rect_only = (path.size() == 1 && path[0].closed && path[0].pts.size() == 4);
                     for (const auto& sp : path) {
                         for (const auto& pt : sp.pts) {
                             min_x = std::min(min_x, pt.x);
@@ -574,10 +630,61 @@ Result<ImageBuffer> render_page(const Document& doc,
                             max_y = std::max(max_y, pt.y);
                         }
                     }
+                    if (axis_rect_only) {
+                        for (const auto& pt : path[0].pts) {
+                            bool on_x = (std::fabs(pt.x - min_x) < 1e-4 || std::fabs(pt.x - max_x) < 1e-4);
+                            bool on_y = (std::fabs(pt.y - min_y) < 1e-4 || std::fabs(pt.y - max_y) < 1e-4);
+                            if (!on_x || !on_y) { axis_rect_only = false; break; }
+                        }
+                    }
                     st.clip.x0 = std::max(st.clip.x0, int(std::floor(min_x)));
                     st.clip.y0 = std::max(st.clip.y0, int(std::floor(min_y)));
                     st.clip.x1 = std::min(st.clip.x1, int(std::ceil(max_x)));
                     st.clip.y1 = std::min(st.clip.y1, int(std::ceil(max_y)));
+                    if (!axis_rect_only && st.clip.x0 < st.clip.x1 && st.clip.y0 < st.clip.y1) {
+                        auto new_mask = std::make_shared<std::vector<uint8_t>>(size_t(img.width) * size_t(img.height), 0);
+                        struct CEdge { double x0, y0, x1, y1; int dir; };
+                        std::vector<CEdge> edges;
+                        for (const auto& sp : path) {
+                            if (sp.pts.size() < 2) continue;
+                            for (size_t i = 0; i < sp.pts.size(); ++i) {
+                                Vec2 a = sp.pts[i];
+                                Vec2 b = sp.pts[(i + 1) % sp.pts.size()];
+                                if (std::fabs(a.y - b.y) < 1e-9) continue;
+                                if (a.y < b.y) edges.push_back({a.x, a.y, b.x, b.y, 1});
+                                else edges.push_back({b.x, b.y, a.x, a.y, -1});
+                            }
+                        }
+                        std::vector<std::pair<double, int>> xs;
+                        for (int y = st.clip.y0; y < st.clip.y1; ++y) {
+                            double sy = double(y) + 0.5;
+                            xs.clear();
+                            for (const auto& e : edges) {
+                                if (sy >= e.y0 && sy < e.y1) {
+                                    double t = (sy - e.y0) / (e.y1 - e.y0);
+                                    xs.push_back({e.x0 + t * (e.x1 - e.x0), e.dir});
+                                }
+                            }
+                            std::sort(xs.begin(), xs.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                            int wind = 0;
+                            for (size_t k = 0; k + 1 < xs.size(); ++k) {
+                                wind += xs[k].second;
+                                if (wind != 0) {
+                                    int px0 = std::max(st.clip.x0, int(std::floor(xs[k].first)));
+                                    int px1 = std::min(st.clip.x1, int(std::ceil(xs[k + 1].first)));
+                                    for (int x = px0; x < px1; ++x) {
+                                        size_t off = size_t(y) * size_t(img.width) + size_t(x);
+                                        if (!st.clip.mask || (*st.clip.mask)[off] != 0) {
+                                            (*new_mask)[off] = 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        st.clip.mask = std::move(new_mask);
+                        st.clip.mask_w = img.width;
+                        st.clip.mask_h = img.height;
+                    }
                 }
                 path.clear();
                 break;

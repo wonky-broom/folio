@@ -165,6 +165,11 @@ JsonValue manifest_to_json(const Manifest& m) {
         po["height"] = p.height;
         po["bleed"] = p.bleed;
         if (p.scale) po["scale"] = *p.scale;
+        if (p.trim) {
+            JsonValue::Array ta;
+            for (double v : *p.trim) ta.emplace_back(v);
+            po["trim"] = std::move(ta);
+        }
         pages_arr.emplace_back(std::move(po));
     }
     o["pages"] = std::move(pages_arr);
@@ -236,6 +241,15 @@ Result<Manifest> manifest_from_json(const JsonValue& j) {
         if (const auto* h = pj.get("height"); h && h->is_number()) pd.height = h->as_number();
         if (const auto* b = pj.get("bleed"); b && b->is_number()) pd.bleed = b->as_number();
         if (const auto* sc = pj.get("scale"); sc && sc->is_number()) pd.scale = sc->as_number();
+        if (const auto* tr = pj.get("trim"); tr && tr->is_array() && tr->as_array().size() == 4) {
+            std::array<double, 4> tarr{};
+            bool ok_t = true;
+            for (size_t k = 0; k < 4; ++k) {
+                if (!tr->as_array()[k].is_number()) { ok_t = false; break; }
+                tarr[k] = tr->as_array()[k].as_number();
+            }
+            if (ok_t) pd.trim = tarr;
+        }
         m.pages.push_back(std::move(pd));
     }
     return Result<Manifest>::success(std::move(m));
@@ -901,18 +915,29 @@ ValidationReport Document::verify_archive_signatures(const ZipArchive& zip,
                              name + ": integrity_sha256 mismatch (document altered after signing)");
             continue;
         }
-        if (!v->supports(rec.alg)) {
-            report.add_warning("SIGNATURE_ALG", name + ": unsupported signature algorithm '" + rec.alg + "'");
-            continue;
-        }
-        bool pk_ok = false, sig_ok = false;
-        auto pk = base64_decode(rec.public_key_b64, &pk_ok);
-        auto sig = base64_decode(rec.signature_b64, &sig_ok);
-        if (!pk_ok || !sig_ok ||
-            !v->verify(rec.alg, pk, sig, integ->data.data(), integ->data.size())) {
-            report.add_error("SIGNATURE_INVALID",
-                             name + ": cryptographic signature verification FAILED for " + rec.signer);
-            continue;
+        bool is_webauthn = (rec.alg == "webauthn-es256");
+        std::vector<uint8_t> pk;
+        if (is_webauthn) {
+            std::string werr;
+            if (!verify_webauthn_es256(rec, integ->data, &werr)) {
+                report.add_error("SIGNATURE_INVALID",
+                                 name + ": WebAuthn ES256 verification FAILED for " + rec.signer + " (" + werr + ")");
+                continue;
+            }
+        } else {
+            if (!v->supports(rec.alg)) {
+                report.add_warning("SIGNATURE_ALG", name + ": unsupported signature algorithm '" + rec.alg + "'");
+                continue;
+            }
+            bool pk_ok = false, sig_ok = false;
+            pk = base64_decode(rec.public_key_b64, &pk_ok);
+            auto sig = base64_decode(rec.signature_b64, &sig_ok);
+            if (!pk_ok || !sig_ok ||
+                !v->verify(rec.alg, pk, sig, integ->data.data(), integ->data.size())) {
+                report.add_error("SIGNATURE_INVALID",
+                                 name + ": cryptographic signature verification FAILED for " + rec.signer);
+                continue;
+            }
         }
 
         // Validate optional bound visual signature appearance & witness_of attestation (Spec Section 11.2)
@@ -934,7 +959,7 @@ ValidationReport Document::verify_archive_signatures(const ZipArchive& zip,
                     report.add_error("SIG_INK_BOUNDS", name + ": ink stroke count exceeds limit (64)");
                     ext_ok = false;
                 }
-                if (ext_ok) {
+                if (ext_ok && !is_webauthn) {
                     size_t total_pts = 0;
                     bool bounds_ok = true;
                     for (const auto& st : rec.ink) {
@@ -955,7 +980,7 @@ ValidationReport Document::verify_archive_signatures(const ZipArchive& zip,
                     }
                 }
             }
-            if (ext_ok) {
+            if (ext_ok && !is_webauthn) {
                 bool asig_ok = false;
                 auto asig = rec.appearance_sig_b64 ? base64_decode(*rec.appearance_sig_b64, &asig_ok)
                                                    : std::vector<uint8_t>{};
@@ -1081,10 +1106,15 @@ ValidationReport Document::validate() const {
     for (size_t i = 0; i < pages.size() && i < manifest.pages.size(); ++i) {
         auto audit = audit_fpg_page(pages[i], int(i + 1), manifest.pages[i].width, manifest.pages[i].height, manifest);
         for (auto& iss : audit.issues) report.issues.push_back(std::move(iss));
-        for (const auto& [nid, txt] : audit.node_texts) {
+        for (const auto& nid : audit.drawn_nodes) {
             if (node_map.find(nid) == node_map.end()) {
                 report.add_error("FPG_NODE", "Page " + std::to_string(i + 1) + " references unknown #node " + nid);
+            } else if (index.nodes.find(nid) == index.nodes.end()) {
+                report.add_error("INDEX_MISSING", "Rendered #node '" + nid + "' on page " +
+                                                  std::to_string(i + 1) + " is missing from index.json");
             }
+        }
+        for (const auto& [nid, txt] : audit.node_texts) {
             visual_node_texts[nid] += txt;
         }
     }

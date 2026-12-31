@@ -1,3 +1,32 @@
+# Folio v1.0-rc2 / `libfolio` v1.0.2 Release Notes
+
+This release brings **`libfolio` into 100% alignment with the Folio v1.0-rc2 Specification** ([`SPEC.md`](./SPEC.md)), eliminates all spec-vs-library strictness gaps, adds full international script support (Unicode UAX #15 NFC, pre-shaped RTL `glyphs @ox,oy`, CJK horizontal & vertical *tategaki* exemplars), and adds **zero-dependency offline Passkey (`webauthn-es256`) verification** via vendored `micro-ecc`.
+
+## Highlights — Spec & Reference Library Alignment (`v1.0-rc2`)
+
+### Tier 1: Strict Validator & Manifest Alignment
+- **Strict LF-only `.fpg` parsing (`FPG_CRLF`):** `FpgPage::parse()` now strictly rejects CR (`\r` / CRLF) line endings per SPEC §7 and Law 4 (Strict Parsing Only).
+- **CMYK opcode color-space enforcement (`FPG_CMYK_CS`):** `cmyk_fill` and `cmyk_stroke` are strictly rejected unless `manifest.color_space == "cmyk"`, and active fill opacity is tracked uniformly across RGB and CMYK.
+- **Complete spatial index enforcement (`INDEX_MISSING`):** Every `#node <id>` with drawing operations in `pages/*.fpg` is verified to exist in `index.json` (SPEC §6).
+- **Manifest schema alignment:** Added `manifest.pages[].trim` (`[x, y, width, height]` mm) parsing/serialization in `libfolio`, and documented optional `manifest.font_embedding` (`subset` | `editable` | `full`) in `SPEC.md` and `schemas/manifest.schema.json`.
+- **Semantic discipline:** Added optional `dir` (`ltr` | `rtl` | `auto`) validation (`SEMANTIC_DIR`) and forbade mixed `text` + `children` on the same node (`SEMANTIC_MIXED`).
+
+### Tier 2: Full Zero-Dependency Feature Completeness
+- **Full Unicode UAX #15 NFC normalization:** Replaced the ~40-pair Latin table with a compact generated Unicode canonical combining + composition table (`src/unicode_nfc_table.hpp`, 922 CCC entries, 941 composition pairs + algorithmic Hangul Jamo) covering Vietnamese, Greek, Cyrillic, Hebrew, Arabic, and Korean NFD → NFC parity.
+- **Vector stroke `join` & arbitrary polygon `clip`:** Software rasterizer (`src/render.cpp`) now renders `miter` (with `miter_limit = 10.0` bevel fallback), `round`, and `bevel` stroke joins and arbitrary non-zero winding polygon/curve clip masks.
+- **Linear-time `forms.json` `pattern` validation (RFC 9485 I-Regexp):** Added a guaranteed $O(N \cdot M)$ Thompson NFA matcher in `src/forms.cpp` (zero ReDoS risk).
+
+### Tier 3: Offline Passkey (`webauthn-es256`) Verification
+- **Vendored `micro-ecc` (BSD-2-Clause, pure portable C11):** Added `third_party/micro-ecc/` (NIST P-256 `secp256r1` verification only, zero external dependencies, compatible with x86_64, ARM64, no-AVX2 CPUs, and WASM).
+- **Full offline WebAuthn verification (`verify_webauthn_es256`):** Validates canonical 91-byte DER SPKI P-256 keys, ASN.1 DER ECDSA signatures, `authenticatorData` (`>= 37` bytes, `UP` flag set), and `clientDataJSON` (`type == "webauthn.get"`, base64url challenge matching `SHA-256(integrity.json)` or `SHA-256(JCS(appearance))`).
+
+### Standards Governance, Schemas & International Exemplars
+- Added CSL 1.0 companion files (`Scope.md`, `Governance.md`, `Notices.md`), Draft 2020-12 JSON Schemas (`schemas/*.schema.json`), ABNF grammars, Security & IANA Considerations (`application/vnd.folio+zip`, `application/vnd.folio-encrypted`), and byte-level `tests/fixtures/crypto_vectors.json`.
+- Added 4 international exemplar documents in `docs/samples/`: multilingual dossier (Latin Ext/Vietnamese, Greek, Cyrillic, Arabic RTL, Hebrew RTL), bilingual Arabic/English agreement, Japanese horizontal + vertical (*tategaki*) notice, and Simplified/Traditional Chinese technical brief.
+- Expanded conformance suite to **130 passing checks** (`make all test`).
+
+---
+
 # Folio v1.0.1 Release Notes
 
 This release ships the **Folio v1.0** zero-dependency C++20 reference library (`libfolio`) & CLI, native `.odt` import, native vector PDF export, clickable hyperlinks, a 5-second split-screen browser demo (`docs/reader.html`), golden conformance fixtures (`tests/fixtures/`), a zero-dependency MCP server (`mcp/folio_mcp.py`), a reproducible PDF vs. Folio agent benchmark (`benchmarks/`), official `.folio` / `.folio.enc` icons, and the installable **Folio Reader** desktop package for Linux (`.deb`).

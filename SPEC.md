@@ -143,6 +143,7 @@ MUST be UTF-8 JSON serialized according to RFC 8785 (JSON Canonicalization Schem
 - `status`: Optional document lifecycle stage — one of `"draft"`, `"review"`, `"approved"`, or `"superseded"`.
 - `revision`: Optional human-readable revision label (e.g., `"Rev C"`, `"1.2"`).
 - `supersedes`: Optional lowercase 64-hex SHA-256 digest of a prior version's `integrity.json` to form a verifiable revision chain.
+- `font_embedding`: Optional hint describing how embedded fonts were prepared — one of `"subset"` (archival minimal glyph set), `"editable"` (document glyphs + common editable range), or `"full"` (complete untouched font).
 - `attachments`: Optional ordered array of relative paths (`attachments/<id>.folio`) for **Binder / Portfolio mode**, allowing multiple independently signed `.folio` documents to be bundled together untouched without invalidating their internal signatures.
 
 ---
@@ -214,7 +215,7 @@ Every `.folio` archive MUST include `index.json` (canonical JSON, RFC 8785) mapp
 ```
 
 - Nodes spanning multiple pages or columns list an ordered array of `{ "bbox", "page" }` spans.
-- Every `#node <id>` referenced in any `pages/*.fpg` stream MUST appear in `index.json`.
+- Every `#node <id>` with drawing operations in any `pages/*.fpg` stream MUST appear in `index.json`.
 - Allows viewers, search engines, and AI/RAG pipelines to resolve exact page numbers and highlight coordinates in $O(1)$ without parsing `.fpg` graphics streams.
 - Validators MUST verify that every `node_id` in `index.json` exists in `semantic.json` and that page numbers are within `1..len(manifest.pages)`.
 

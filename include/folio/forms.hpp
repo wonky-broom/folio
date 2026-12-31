@@ -24,6 +24,7 @@ struct FormField {
     std::optional<int> max_length;
     std::vector<std::string> options;
     std::optional<std::string> formula;  // pure non-Turing-complete expression
+    std::optional<std::string> pattern;  // RFC 9485 I-Regexp (linear-time)
 };
 
 struct FormSchema {
