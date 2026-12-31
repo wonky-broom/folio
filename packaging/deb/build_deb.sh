@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PKG_NAME="folio-reader"
-VERSION="1.0.0"
+VERSION="1.0.1"
 ARCH="amd64"
 OUT_DIR="${ROOT_DIR}/dist"
 STAGE="$(mktemp -d)"

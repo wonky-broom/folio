@@ -123,3 +123,19 @@ Folio separates its specification license from its reference-implementation lice
 
 - **Specification ([`SPEC.md`](./SPEC.md)):** Licensed under the **[Community Specification License 1.0](./SPEC-LICENSE.md)** (`CSL 1.0`), providing a royalty-free copyright and mutual patent license for all implementations.
 - **Reference Library, CLI, Tests & Web Viewer (`libfolio`, `folio`, `web/`):** Licensed under the **[Apache License, Version 2.0](./LICENSE)** (`Apache-2.0`). See [`NOTICE`](./NOTICE) for attribution and vendored third-party components (Monocypher 4.0.2 under 2-clause BSD / CC0 1.0; stb under MIT / Unlicense).
+
+---
+
+## Live Demo, Agent Tools & Conformance Kit
+
+- **5-Second Split-Screen Web Demo:** [Open live demo on GitHub Pages](https://wonky-broom.github.io/folio/reader.html?sample=invoice) — view a rendered `.folio` page side-by-side with its live `semantic.json`, clean Markdown, and `index.json`.
+- **Zero-Dependency MCP Server:** [`mcp/folio_mcp.py`](./mcp/README.md) — drop Folio read/validate/build/import/PDF-export tools into Claude Desktop, Cursor, or any MCP agent in 2 minutes.
+- **Reproducible PDF vs. Folio Benchmark:** [`benchmarks/run_benchmark.py`](./benchmarks/README.md) — 2.5× faster extraction than `pdftotext` (`3.8 ms` vs `9.6 ms`), 100% preserved Markdown tables (`11/11` rows vs `0/11`), and built-in Ed25519 + SHA-256 verification.
+- **Golden Conformance Fixtures:** [`tests/fixtures/`](./tests/fixtures/README.md) — canonical valid and intentionally malformed `.folio` / `.folio.enc` files for Rust, Go, TypeScript, and Python implementers.
+
+## FAQ
+
+- **Why not Tagged PDF / PDF/A?** Tagged structure in PDF is optional and routinely broken in the wild, while parsers must still defend against 30+ years of legacy codecs, incremental-update shadow attacks, and embedded JS. Folio makes dual-layer semantic-visual parity mandatory and verifiable in ~4,500 LOC.
+- **Why not HTML or EPUB?** HTML/EPUB are reflowable web apps whose pagination changes across engines and require a browser to render. Folio is a fixed-layout archival document format with embedded fonts and zero executable code.
+- **Why not Typst or LaTeX?** Typst and LaTeX are authoring languages that compile *to* PDF. Folio is the archival target format (and exports native vector PDFs via `folio pdf` whenever a recipient needs a legacy PDF).
+- **Can I give feedback on the spec?** Yes — open an Issue or PR against [`SPEC.md`](./SPEC.md). The format is currently `v1.0-rc1` (`v1.0.1` reference release) and welcomes real-world implementer feedback.

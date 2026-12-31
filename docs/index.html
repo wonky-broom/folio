@@ -787,32 +787,33 @@ do_stroke</pre>
       <div class="grid-2">
         <article class="card">
           <span class="tag-good">FRONTEND · DESKTOP READER (LINUX) &amp; WEB</span>
-          <h3>Folio Reader (<code>v1.0.0</code>)</h3>
+          <h3>Folio Reader (<code>v1.0.1</code>)</h3>
           <p style="margin-bottom: 14px;">
-            Native GTK 4 desktop viewer for <code>.folio</code> and encrypted <code>.folio.enc</code> documents — includes pixel-exact rendering, spatial-index search, <code>#layer</code> toggles, semantic text/Markdown view, signature &amp; integrity inspection, the <code>folio</code> CLI, and official file icons &amp; MIME associations.
+            Native GTK 4 desktop studio for <code>.folio</code> and encrypted <code>.folio.enc</code> documents — includes pixel-exact rendering, live markups &amp; redaction, clickable links, native <code>.odt</code> import, native vector PDF export, Ed25519 signing, the <code>folio</code> CLI, and official file icons &amp; MIME associations.
           </p>
           <p style="font-size: 0.86rem; color: var(--muted); margin-bottom: 18px;">
-            Built on <strong>Ubuntu 24.04 LTS (amd64)</strong> · Compatible with Ubuntu 24.04+, Linux Mint 22+, Pop!_OS 24.04+, and Debian 13+ (x86_64). On Windows or macOS, open <code>web/index.html</code> offline in any browser.
+            Built on <strong>Ubuntu 24.04 LTS (amd64)</strong> · Compatible with Ubuntu 24.04+, Linux Mint 22+, Pop!_OS 24.04+, and Debian 13+ (x86_64). On Windows or macOS, use the zero-install offline browser reader below.
           </p>
           <div style="display: flex; flex-wrap: wrap; gap: 4px;">
-            <a class="btn btn-primary" style="padding: 9px 15px; font-size: 14px;" href="reader.html">Open Browser Reader</a>
-            <a class="btn btn-secondary" style="padding: 9px 15px; font-size: 14px;" href="https://github.com/wonky-broom/folio/releases/latest/download/folio-reader_1.0.0_amd64.deb" target="_blank" rel="noopener">Download .deb (amd64)</a>
+            <a class="btn btn-primary" style="padding: 9px 15px; font-size: 14px;" href="reader.html?sample=invoice">Try 5-Second Split-Screen Demo</a>
+            <a class="btn btn-secondary" style="padding: 9px 15px; font-size: 14px;" href="https://github.com/wonky-broom/folio/releases/latest/download/folio-reader_1.0.1_amd64.deb" target="_blank" rel="noopener">Download .deb (v1.0.1)</a>
             <a class="btn btn-secondary" style="padding: 9px 15px; font-size: 14px;" href="https://github.com/wonky-broom/folio/releases/latest" target="_blank" rel="noopener">Release Notes ↗</a>
           </div>
         </article>
 
         <article class="card">
-          <span class="lic-badge">BACKEND · C++20 LIBRARY, CLI &amp; ICONS</span>
-          <h3><code>libfolio</code> Reference Engine (<code>v1.0.0</code>)</h3>
+          <span class="lic-badge">BACKEND · C++20 LIBRARY, CLI, MCP &amp; FIXTURES</span>
+          <h3><code>libfolio</code> Reference Engine (<code>v1.0.1</code>)</h3>
           <p style="margin-bottom: 14px;">
-            Zero-dependency C++20 static library with C11 ABI (<code>folio_c.h</code>), reference <code>folio</code> CLI, 90-check v1.0 conformance test suite, and official <code>.folio</code> / <code>.folio.enc</code> icons (SVG, Windows ICO, 512px PNG).
+            Zero-dependency C++20 static library with C11 ABI (<code>folio_c.h</code>), <code>folio</code> CLI (<code>build</code>, <code>import</code> ODT, <code>pdf</code> vector export, <code>sign</code>, <code>validate</code>), 106-check conformance suite, golden test fixtures, zero-dep MCP server, and PDF vs. Folio agent benchmark.
           </p>
           <p style="font-size: 0.86rem; color: var(--muted); margin-bottom: 18px;">
             Builds cleanly on Linux, macOS, and Windows with any C++20 compiler (<code>g++</code> or <code>clang++</code>) — no external packages required.
           </p>
           <div style="display: flex; flex-wrap: wrap; gap: 4px;">
             <a class="btn btn-primary" style="padding: 9px 15px; font-size: 14px;" href="https://github.com/wonky-broom/folio/releases/latest" target="_blank" rel="noopener">Latest Backend Release ↗</a>
-            <a class="btn btn-secondary" style="padding: 9px 15px; font-size: 14px;" href="https://github.com/wonky-broom/folio" target="_blank" rel="noopener">Browse Source on GitHub ↗</a>
+            <a class="btn btn-secondary" style="padding: 9px 15px; font-size: 14px;" href="https://github.com/wonky-broom/folio/tree/main/mcp" target="_blank" rel="noopener">MCP Server ↗</a>
+            <a class="btn btn-secondary" style="padding: 9px 15px; font-size: 14px;" href="https://github.com/wonky-broom/folio/tree/main/benchmarks" target="_blank" rel="noopener">Benchmark ↗</a>
           </div>
         </article>
       </div>
@@ -848,10 +849,45 @@ cd folio &amp;&amp; make all test
 ./build/folio sign spec.folio author.sk "Jane Doe &lt;jane@example.com&gt;" spec-signed.folio
 ./build/folio encrypt spec-signed.folio spec-signed.folio.enc "my-secret-passphrase"
 
-<span class="c-dim"># Extract clean AI-ready text or render 300 DPI print raster</span>
-./build/folio text spec-signed.folio
+<span class="c-dim"># Extract clean AI-ready Markdown, export vector PDF, or render PNG/PWG</span>
+./build/folio md spec-signed.folio
+./build/folio pdf spec-signed.folio spec-signed.pdf
 ./build/folio render spec-signed.folio out/page 150
 ./build/folio raster spec-signed.folio out/print.pwg 300</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq">
+    <div class="container">
+      <div class="section-kicker">Frequently Asked Questions</div>
+      <h2>Why Folio instead of existing formats?</h2>
+      <div class="grid-2">
+        <article class="card">
+          <h3>Why not Tagged PDF / PDF/A?</h3>
+          <p>
+            Tagged PDF structure is optional, rarely populated accurately by real generators, and carries 30+ years of PostScript legacy, incremental-update shadow attacks, embedded JavaScript, and multi-million-line parser attack surfaces. In Folio, the semantic tree and semantic-visual parity are <strong>mandatory</strong> and verified cryptographically on open.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Why not HTML or EPUB?</h3>
+          <p>
+            HTML and EPUB are reflowable web apps, not fixed-layout archival documents — pagination, fonts, and line breaks change across browsers and OS versions, and rendering safely requires a full browser engine. Folio guarantees <strong>pixel-exact fixed pages</strong> with embedded fonts and zero executable code in a ~4,500 LOC parser.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Why not Typst or LaTeX?</h3>
+          <p>
+            Typst and LaTeX are <strong>authoring languages</strong>, not archival distribution formats — they compile down to PDF. Folio is the <em>target container</em> (the replacement for the final PDF output), with built-in Markdown/ODT compilers, Ed25519 signing, encryption, and native vector PDF export when you still need to email a legacy PDF.
+          </p>
+        </article>
+        <article class="card">
+          <h3>How do agents use Folio today?</h3>
+          <p>
+            Drop in the zero-dependency <a href="https://github.com/wonky-broom/folio/tree/main/mcp" target="_blank" rel="noopener">MCP server</a> or call <code>folio md</code> / <code>folio validate</code> directly — extracting deterministic tables and headings in ~3.8 ms with zero OCR, then exporting a vector PDF with <code>folio pdf</code> for human recipients.
+          </p>
+        </article>
       </div>
     </div>
   </section>

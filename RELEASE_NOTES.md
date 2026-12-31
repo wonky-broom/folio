@@ -1,14 +1,14 @@
-# Folio v1.0.0 Release Notes
+# Folio v1.0.1 Release Notes
 
-This release ships the **Folio v1.0** zero-dependency C++20 reference library (`libfolio`) & CLI, official `.folio` / `.folio.enc` document icons, Markdown layout fixes, and the first installable **Folio Reader** desktop package for Linux (`.deb`).
+This release ships the **Folio v1.0** zero-dependency C++20 reference library (`libfolio`) & CLI, native `.odt` import, native vector PDF export, clickable hyperlinks, a 5-second split-screen browser demo (`docs/reader.html`), golden conformance fixtures (`tests/fixtures/`), a zero-dependency MCP server (`mcp/folio_mcp.py`), a reproducible PDF vs. Folio agent benchmark (`benchmarks/`), official `.folio` / `.folio.enc` icons, and the installable **Folio Reader** desktop package for Linux (`.deb`).
 
 ---
 
 ## Downloads
 
 ### Frontend — Folio Reader Desktop Package (Linux `.deb`)
-- **File:** `folio-reader_1.0.0_amd64.deb` (821 KB)
-- **SHA-256:** `c76c1ab5decb55f44acda7324e0e2a0c8c74eedadacca98e1dd033516e843aa4`
+- **File:** `folio-reader_1.0.1_amd64.deb` (821 KB)
+- **SHA-256:** `457d33f666505de48cba43e24a131dfdfb3b0a4e56d1bbbe45d96f21f108feee`
 - **Platform:** Built on **Ubuntu 24.04 LTS (`amd64` / x86_64)**; compatible with **Ubuntu 24.04+**, **Linux Mint 22+**, **Pop!_OS 24.04+**, and **Debian 13+** (`x86_64`).
 - **Includes:**
   - **Folio Reader** native GTK 4 desktop GUI (`/usr/bin/folio-reader`)
@@ -17,9 +17,9 @@ This release ships the **Folio v1.0** zero-dependency C++20 reference library (`
   - Automatic MIME registration (`application/vnd.folio+zip`, `application/vnd.folio.encrypted`) and desktop app menu entry so double-clicking `.folio` / `.folio.enc` files opens Folio Reader directly.
 
 **Install on Ubuntu / Debian:**
-- Double-click `folio-reader_1.0.0_amd64.deb` to install via Ubuntu App Center, **or** run:
+- Double-click `folio-reader_1.0.1_amd64.deb` to install via Ubuntu App Center, **or** run:
   ```bash
-  sudo apt install ./folio-reader_1.0.0_amd64.deb
+  sudo apt install ./folio-reader_1.0.1_amd64.deb
   ```
 
 *(On Windows or macOS, use the zero-server offline browser viewer in `web/index.html`.)*
@@ -30,7 +30,7 @@ This release ships the **Folio v1.0** zero-dependency C++20 reference library (`
 
 ---
 
-## Highlights & Changes in v1.0.0
+## Highlights & Changes in v1.0.1
 
 ### Native Linux Desktop App — Folio Studio (`folio-reader`)
 - Pixel-exact page rendering via `libfolio`'s software rasterizer with auto fit-width, zoom (`Ctrl++`/`Ctrl+-`/`Ctrl+0`/Ctrl+scroll), page reordering, and drag-and-drop file opening.

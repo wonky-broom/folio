@@ -19,6 +19,9 @@ __pycache__/
 # Generated test documents, keys & renders
 *.folio
 *.folio.enc
+!docs/samples/*.folio
+!tests/fixtures/**/*.folio
+!tests/fixtures/**/*.folio.enc
 *.pwg
 *.png
 *.ppm
